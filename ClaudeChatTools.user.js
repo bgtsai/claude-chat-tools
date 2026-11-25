@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Claude 對話工具
 // @namespace    https://github.com/bgtsai/claude-chat-tools
-// @version      0.7.0
+// @version      0.8.0
 // @description  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）。合併自 claude-context-meter、claude-context-usage-grid、claude-chat-handover、cooldown-flipclock
 // @author       bgtsai
 // @match        https://claude.ai/*
@@ -17,7 +17,7 @@
 // 用量沿用舊前綴 ccm:（localStorage），舊設定不用搬；交接只用 sessionStorage，方格圖不存東西。
 (function () {
     'use strict';
-    const TOOLS_VERSION = '0.7.0';
+    const TOOLS_VERSION = '0.8.0';
     const TOOLS = {}; // 模組之間的介面：handover.run（交接模組）、meter（用量模組的 state 與設定）
     const whenReady = fn => { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fn, { once: true }); else fn(); };
 
@@ -49,7 +49,7 @@
         CONT_MAX: 15,                 // 連續自動續做上限（可能在空轉）
         CONT_NEAR_PCT: 0.05,          // 加上下一批後離門檻不到這麼多 → 先送 /context 校正再判斷
         CTX_WAIT_MS: 30000,           // 代送 /context 後等輸出的上限；逾時照估算判斷並照送
-        AUTO_HANDOFF_MAX: 5,          // 連續自動交接上限；手動交接歸零（使用者定案）
+        AUTO_RECHECK_TOOLS: 40,       // 上次校正後工具呼叫累積這麼多次就再送 /context（v0.8.0：截圖、工具輸出估算漏算，估算漲不動時 10% 條件永遠不成立）
         TAG_ON_SEND: true,            // 送出訊息時在尾端附用量標記，讓 Claude 每輪讀得到（使用者定案，2026-11-12）
         REFRESH_THROTTLE_MS: 1500,
         RESEND_AFTER_RESET_MS: 30000, // 額度重置時間過後再等這麼久才補送（伺服器那邊的重置不一定準時）
@@ -224,13 +224,25 @@
         state.flash = Date.now();
     }
 
+    /** 第 idx 則之後 Claude 的工具呼叫次數（v0.8.0：估算漏算截圖、工具輸出，靠活動量定期校正） */
+    function toolCallsSince(trunk, idx) {
+        let n = 0;
+        for (let i = Math.max(0, idx + 1); i < trunk.length; i++) {
+            const m = trunk[i];
+            if (m.sender && m.sender !== 'assistant') continue;
+            (m.content || []).forEach(b => { if (b && b.type === 'tool_use') n++; });
+        }
+        return n;
+    }
+
     // ── 4. 自動 /context：同一輪只送一次（取代舊的「每串 3 次、間隔 15 分鐘」，使用者定案 2026-11-13）──
     async function maybeAutoContext(cid, trunk, pct, calib) {
         if (!CFG.AUTO_CTX || state.autoPending || state.pendCont) return;
         const nMsgs = trunk.length, lastU = trunk.length ? trunk[trunk.length - 1].uuid : '';
         if (load('autoctx:' + cid, '') === lastU) return;
         const need = (!calib && nMsgs >= CFG.AUTO_FIRST_MIN_MSGS)
-            || (calib && pct - calib.total / calib.win >= CFG.AUTO_RECHECK_STEP);
+            || (calib && pct - calib.total / calib.win >= CFG.AUTO_RECHECK_STEP)
+            || (calib && toolCallsSince(trunk, calib.idx) >= CFG.AUTO_RECHECK_TOOLS);
         if (!need) return;
         const ed = document.querySelector(SEL.input);
         if (!ed || ed.innerText.trim()) return; // 使用者有沒送出的字就不動，下一輪再說
@@ -444,7 +456,7 @@
         const last = trunk[trunk.length - 1], sg = suggestOf(trunk);
         if (!sg || !last || last.uuid !== sg.uuid) return false;     // 只在 Claude 剛寫完這則時觸發
         const o = opts(), n = load('ahn', 0);
-        if (!autoHandoffOn(o) || n >= CFG.AUTO_HANDOFF_MAX) return false;
+        if (!autoHandoffOn(o)) return false;   // v0.8.0 使用者定案：拿掉連續自動交接上限
         if (load('sug:' + cid, '') === sg.uuid || load('await:' + cid, 0)) return true;
         const ed = document.querySelector(SEL.input);
         if (!ed || ed.innerText.trim()) return true;                  // 使用者在打字：不動
@@ -467,7 +479,7 @@
         const o = opts(), n = load('ahn', 0);
         const aw = load('await:' + cid, 0);
         if ((aw === 'manual' || aw === 'suggest') && TOOLS.handover) { save('await:' + cid, 0); TOOLS.handover.run(bm[1], { auto: true }); }
-        else if (aw && o.autoHandoff && n < CFG.AUTO_HANDOFF_MAX && TOOLS.handover) {
+        else if (aw && o.autoHandoff && TOOLS.handover) {
             save('ahn', n + 1); save('await:' + cid, 0);
             TOOLS.handover.run(bm[1], { auto: true });
         }
@@ -636,9 +648,9 @@
         // 自動交接
         const s2 = div('margin-top:12px;padding-top:12px;border-top:1px solid ' + line); s2.className = 'ccm-sec-handoff';
         const n = load('ahn', 0), canH = effOnStop(o) === 'handoff';
-        const st = !o.autoHandoff || !canH ? '沒有開啟' : n >= CFG.AUTO_HANDOFF_MAX ? '已達上限 ' + CFG.AUTO_HANDOFF_MAX + ' 次，下次要手動交接' : '已自動交接 ' + n + ' 次（上限 ' + CFG.AUTO_HANDOFF_MAX + '）';
+        const st = !o.autoHandoff || !canH ? '沒有開啟' : '已自動交接 ' + n + ' 次';
         s2.append(head('自動交接', st, toggle(d, o.autoHandoff && canH, !canH, v => setOpt('autoHandoff', v), '自動交接')));
-        s2.append(canH ? small('手動按「交接對話串」會把次數歸零') : Object.assign(small('「停下來時」選「歸檔交接」才能自動交接', warnC), { style: 'margin-top:6px;font-size:13px;line-height:18px;color:' + warnC }));
+        s2.append(canH ? small('手動按「交接對話串」會把次數歸零（只是紀錄，沒有上限）') : Object.assign(small('「停下來時」選「歸檔交接」才能自動交接', warnC), { style: 'margin-top:6px;font-size:13px;line-height:18px;color:' + warnC }));
         out.push(s2);
         // 自動允許授權
         const s3 = div('margin-top:12px;padding-top:12px;border-top:1px solid ' + line); s3.className = 'ccm-sec-allow';

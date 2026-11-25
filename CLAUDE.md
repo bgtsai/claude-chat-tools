@@ -2,7 +2,8 @@
 
 2026-11-13 在「小程式集合」對話串定案（那串原本在做 VoiceInputTW v1.7.0）。新 repo 建好後，把這份搬進新 repo 根目錄的 CLAUDE.md，這個分支資料夾就可以刪。
 
-## 目前狀態（2026-11-18）
+## 目前狀態（2026-11-25）
+- v0.8.0（2026-11-25，小程式集合 RouteRain 對話串，使用者 GO）：①RouteRain 那串大量截圖／工具呼叫，標記 58% 時就被壓縮——估算只讀對話樹文字（截圖、工具輸出算不到或算少），估算漲不動，「比上次校正多 10%」永遠不成立、一路沒重校 → 加 `AUTO_RECHECK_TOOLS`（40）：上次校正之後助理的 tool_use 累積 40 次就自動送 /context（`toolCallsSince`）。截圖在對話樹裡長什麼樣沒去查（沒時間，靠定期校正蓋過）。②拿掉連續自動交接上限（`AUTO_HANDOFF_MAX`），`ahn` 只當紀錄。test_auto 改「已 5 次仍代送」、加 40／39 次兩項（改壞版反證抓到）；其他測試全過。
 - v0.7.0（2026-11-18，小程式集合 VoiceInputTW 對話串，使用者同意不畫 mockup 直接做）：
   - 併入額度冷卻翻頁鐘（browser-tools/cooldown-flipclock v1.21.3，原本「不併」的理由是 GM_ 與沙盒：GM_ 只用在存主題與選單，主題改存 localStorage `ccm:cfc:theme`、選單改面板〔開啟倒數〕，整支維持 @grant none）。模組五，`TOOLS.cooldown`：`blocked()`（偵測旗標或額度提示元素）、`resetAt()`（`ccm:cfc:reset`，擋住時存的重置時間）、`canSend()`（查用量端點，兩個視窗都沒到 97%＝true；查不到 null）、`markBlocked()`、`open()`（回錯誤字串，不跳 alert）。用量端點改相對網址；orgId 沒抓到時借用量模組的。手動預覽時不再把 limitActive 設成 true。
   - 重置後補送：所有自動送出都經過 `fillSend(text, who, extra, retry)`。送之前已擋住、或送出後輸入框沒清空且確認被擋（清掉輸入框）→ `queuePend` 存 `pend:<cid>`（每串一筆，記 `after`＝當時對話樹最後一則、`extra.await`＝交接請求的種類）。`retryPending`（每 30 秒、回到分頁時）：重置時間＋30 秒後查 `canSend`，還沒恢復 5 分鐘後再查；先 `refresh()`，最後一則不是 `after`＝對話往下走了，丟掉不送；輸入框有字等 30 秒；送成功才清掉，補送 /context 時接上 `pendManual`（之後照樣補送〔自動〕已校正用量）。送出後 1.5 秒才被擋＝訊息已送出沒回覆，不補送、面板提示。開關 `opt.autoResend`（預設開），面板「重置後補送」一段。

@@ -123,7 +123,11 @@ with sync_playwright() as p:
     b,pg=page(p,name,hi(('assistant',SUG),('human','/context'),('assistant',CTX('510k','360k'))),opt={'autoHandoff':True})
     chk('/context 輸出蓋不掉建議、但不會晚一則才觸發',sent(pg)==[] and '建議換串' in pg.inner_text('#ccm-badge'),sent(pg));b.close()
     b,pg=page(p,name,hi(('assistant',SUG)),opt={'autoHandoff':True},pre="localStorage.setItem('ccm:ahn','5')")
-    chk('連續自動交接上限：不代送',sent(pg)==[] and pg.evaluate(btn)=='建議交接',sent(pg));b.close()
+    chk('拿掉自動交接上限：已 5 次仍代送',len(sent(pg))==1 and sent(pg)[0].startswith('〔自動〕請歸檔、準備交接內容'),sent(pg));b.close()
+    # v0.8.0：估算漲不動（截圖、工具輸出漏算）時，靠工具呼叫次數定期校正
+    lo=lambda k:T(('human','開始做'+'a'*350000),('human','/context'),('assistant',CTX('300k','150k')),('human','做吧'),('assistant','好',k))
+    b,pg=page(p,name,lo(40));chk('工具呼叫 40 次就送 /context',sent(pg)==['/context'],sent(pg));b.close()
+    b,pg=page(p,name,lo(39));chk('工具呼叫 39 次不送',sent(pg)==[],sent(pg));b.close()
     b,pg=page(p,name,hi(('assistant',SUG)),opt={'autoHandoff':True,'onStop':'archive'})
     chk('停下來時不是歸檔交接：開關算關',sent(pg)==[],sent(pg));b.close()
     op2='讀完 01 之後：接續 Y。'
