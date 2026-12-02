@@ -2,7 +2,16 @@
 
 2026-11-13 在「小程式集合」對話串定案（那串原本在做 VoiceInputTW v1.7.0）。新 repo 建好後，把這份搬進新 repo 根目錄的 CLAUDE.md，這個分支資料夾就可以刪。
 
-## 目前狀態（2026-11-25）
+## 目前狀態（2026-12-02）
+- v0.10.0（2026-12-02，小程式集合 VoiceInputTW 等新需求串，使用者定案、同意不畫 mockup 直接做＋截圖驗收）：
+  - 重置後接著做 `maybeResume`（跟 retryPending 同一個 30 秒輪詢、回到分頁時）：重置時間＋30 秒、canSend 確認恢復、過總閘、沒被別的分頁鎖、沒有待補送（有就交給 retryPending）、最後一則早於重置時間、同一次重置每串一次（`resumed:<cid>`＝reset）。輸入框有字且 `INPUT_STABLE_MS`（60 秒）沒變 → 點送出鈕（經過標記攔截，附 [ctx]）；空的 → 最後一則是 human，或 assistant 的 `stop_reason` 有值且不是 end_turn／stop_sequence，才送「〔自動〕額度已重置，繼續。」；上一輪正常做完記 resumed 不送。**推測待實機確認**：被額度切斷的回覆在對話樹裡長什麼樣（stop_reason 的值，或根本沒存）。
+  - 強制換串 `forceHandover`：面板「自動交接」段〔強制換串〕，使用者點擊時讀剪貼簿 → `TOOLS.handover.run(text, {})`（非 auto，跳確認框）。不經總閘。
+  - 面板：〔校正〕下面加「自動觸發」段（`.ccm-sec-pause`，開關＝setPaused）；(old) 時面板只有一句說明（`.ccm-old-note`）。
+  - 燈帶：暫停時流光（山形配色 `FLOW`，取自 VoiceInputTW tw_wave.py aurD／aurL；內層寬 200% translateX −50% 無縫循環，`FLOW_S` 4 秒）；原本有紅黃藍時與燈號交替淡入淡出（`SWAP_S` 6 秒）；`prefers-reduced-motion` 只顯示不動的漸層。結構 strip > a（燈號，交替）> a.inner（呼吸）／b（流光，交替＋裁切）> b.inner。
+  - 測試 `tests/test_resume.py`（13 項；`INPUT_STABLE_MS` 測試改 3 秒）；反證 9 個。
+- v0.9.0（同上）：自動觸發總閘 `gate()`：paused（`ccm:paused`，選單 `GM_registerMenuCommand`＋面板，storage 事件同步各分頁）→ notitle（標題沒出來最多等 `TITLE_WAIT_MS` 20 秒）→ old（標題 `^(old)`，每次讀當下標題）→ stale（最後一則 `created_at` 超過 `STALE_DAYS` 14 天）。`runAutos` 先過總閘再 `takeLock`（`lock:<cid>`＝{tab,t}，`LOCK_MS` 2 分鐘，寫入後隔 60～180ms 再讀確認）才進 autoFlow／maybeAutoContext；retryPending、自動允許授權（另加 3 秒輪詢，恢復時接著按）也過總閘與鎖。(old)：丟掉 `pend:<cid>`、shouldTag 不附標記、交接鈕 display:none、標籤「已交接」淡色、沒有燈帶。
+  - **@grant 改成 GM_registerMenuCommand／GM_unregisterMenuCommand／unsafeWindow**：整支進沙盒，`PAGE`（unsafeWindow 或 window）掛 fetch 攔截、翻頁鐘的 fetch／XHR、`__ccm` 等除錯物件。**要實機確認**：真實 Tampermonkey（尤其 Firefox）用量百分比還會更新（攔截沒失效）、選單出現。
+  - 測試 `tests/test_gate.py`（22 項）；反證 9 個（含 4 個一開始打不到、修測試後才抓到：server.py 的 /usage 留著上一支測試的 100%、localStorage 共用的 cont: 標記蓋過鎖、反證改錯行、同步只看最後狀態）。測試開頭要自己 POST /usage。
 - v0.8.0（2026-11-25，小程式集合 RouteRain 對話串，使用者 GO）：①RouteRain 那串大量截圖／工具呼叫，標記 58% 時就被壓縮——估算只讀對話樹文字（截圖、工具輸出算不到或算少），估算漲不動，「比上次校正多 10%」永遠不成立、一路沒重校 → 加 `AUTO_RECHECK_TOOLS`（40）：上次校正之後助理的 tool_use 累積 40 次就自動送 /context（`toolCallsSince`）。截圖在對話樹裡長什麼樣沒去查（沒時間，靠定期校正蓋過）。②拿掉連續自動交接上限（`AUTO_HANDOFF_MAX`），`ahn` 只當紀錄。test_auto 改「已 5 次仍代送」、加 40／39 次兩項（改壞版反證抓到）；其他測試全過。
 - v0.7.0（2026-11-18，小程式集合 VoiceInputTW 對話串，使用者同意不畫 mockup 直接做）：
   - 併入額度冷卻翻頁鐘（browser-tools/cooldown-flipclock v1.21.3，原本「不併」的理由是 GM_ 與沙盒：GM_ 只用在存主題與選單，主題改存 localStorage `ccm:cfc:theme`、選單改面板〔開啟倒數〕，整支維持 @grant none）。模組五，`TOOLS.cooldown`：`blocked()`（偵測旗標或額度提示元素）、`resetAt()`（`ccm:cfc:reset`，擋住時存的重置時間）、`canSend()`（查用量端點，兩個視窗都沒到 97%＝true；查不到 null）、`markBlocked()`、`open()`（回錯誤字串，不跳 alert）。用量端點改相對網址；orgId 沒抓到時借用量模組的。手動預覽時不再把 limitActive 設成 true。
@@ -29,7 +38,7 @@
 - v0.2.0：自動續做、/context 後補送、自動交接、自動允許授權、面板三段（照 mockup 1–3、6–9 區）。v0.1.0 是三支合併、功能不變。
 - 用量沿用 localStorage `ccm:` 前綴，舊設定不用搬。新鍵：`ccm:opt`（thr／onStop／autoHandoff／autoAllow）、`cont:<cid>`（已回覆的〔續做〕訊息）、`autoctx:<cid>`（同一輪只送一次 /context）、`await:<cid>`（自動停下且要交接）、`ready:<cid>`、`ahn`（連續自動交接次數，手動交接歸零）、`allowlog:<cid>`。
 - 模組之間用外層的 `TOOLS`：`TOOLS.meter`（state、opts、load/save）、`TOOLS.handover.run(text, {auto})`。
-- 測試：`cd tests && python3 server.py &`，再 `python3 test.py ../ClaudeChatTools.user.js`、`test_ui.py`、`test_tag.py`、`test_auto.py`（同參數，30 項×2 引擎）、`test_estimate.py`（同參數，11 項×2 引擎）、`python3 test_grid.py`、`python3 test_handover.py chromium firefox`（40 項）。test_auto 的 9 條規則都用改壞版反證過。
+- 測試：`cd tests && python3 server.py &`，再 `python3 test.py ../ClaudeChatTools.user.js`、`test_ui.py`、`test_tag.py`、`test_auto.py`（同參數，30 項×2 引擎）、`test_estimate.py`（同參數，11 項×2 引擎）、`python3 test_grid.py`、`python3 test_handover.py chromium firefox`（40 項）、`python3 test_gate.py ../ClaudeChatTools.user.js`、`python3 test_resume.py ../ClaudeChatTools.user.js`（後兩支可加引擎名，例 chromium）。測試共用 server.py 的狀態，一律依序跑、不要並行。test_auto 的 9 條規則都用改壞版反證過。
 - **還沒做**：（自動允許已實測成功，見 v0.6.0）換串成本實測（交接前後量新舊串的工具呼叫成本，存 `ccm:hcost`）——v0.4.0 起腳本不再自己判斷換串，實測值之後給 Claude 估 N* 用；/context 輸出只解析一次（用量讀對話樹、方格圖讀畫面，來源不同，暫不合）；真實頁面實測（含授權按鈕的真實樣子）。
 - 知識庫 01 第⑫條：v2.54 補上〔建議交接〕寫法（2026-11-13）；換串公式本身（工具呼叫算一輪、換串成本實測）還沒改。
 

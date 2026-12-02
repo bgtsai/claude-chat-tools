@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Claude 對話工具
 // @namespace    https://github.com/bgtsai/claude-chat-tools
-// @version      0.9.0
+// @version      0.10.0
 // @description  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）。合併自 claude-context-meter、claude-context-usage-grid、claude-chat-handover、cooldown-flipclock
 // @author       bgtsai
 // @match        https://claude.ai/*
@@ -19,7 +19,7 @@
 // 用量沿用舊前綴 ccm:（localStorage），舊設定不用搬；交接只用 sessionStorage，方格圖不存東西。
 (function () {
     'use strict';
-    const TOOLS_VERSION = '0.9.0';
+    const TOOLS_VERSION = '0.10.0';
     const TOOLS = {}; // 模組之間的介面：handover.run（交接模組）、meter（用量模組的 state 與設定）
     // v0.9.0：為了 Tampermonkey 選單（暫停自動觸發）宣告了 @grant，腳本會跑在沙盒：沙盒的 window 不是頁面的 window。
     // 要包頁面自己的 fetch／XHR、要讓 Claude in Chrome 讀到的除錯物件，一律掛在 PAGE；寫成 window.fetch 只會改到沙盒副本、靜默失效（01 第⑤條）。
@@ -274,6 +274,7 @@
         state.last.autoN = autoCount(trunk);
         const lm = trunk[trunk.length - 1], lt = lm && Date.parse(lm.created_at || lm.updated_at || '');
         state.last.lastAt = isFinite(lt) ? lt : 0; // 最後一則的時間：超過 STALE_DAYS 天不自動（沒有時間欄位就當作新的）
+        state.last.lastSender = lm ? lm.sender : ''; state.last.lastStop = lm && lm.stop_reason || ''; // 重置後要不要接著做（maybeResume）
         state.last.continuing = !!ci || (trunk.length && trunk[trunk.length - 1].sender === 'human' && textOf(trunk[trunk.length - 1]).trim().startsWith(AUTO_PREFIX + '繼續'));
         state.err = null;
         warnIfNeeded(cid, pct);
@@ -397,8 +398,71 @@
             render();
         } finally { state.retrying = false; }
     }
-    setInterval(() => { retryPending(false).catch(e => { state.err = 'resend: ' + e; }); }, CFG.RESEND_POLL_MS);
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) retryPending(false).catch(() => {}); });
+    setInterval(() => { retryPending(false).then(() => maybeResume()).catch(e => { state.err = 'resend: ' + e; }); }, CFG.RESEND_POLL_MS);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) retryPending(false).then(() => maybeResume()).catch(() => {}); });
+
+    // ── 4f. 額度重置後自動接著做（v0.9.0，使用者定案 2026-12-02）──
+    // 額度用完時對話停在半路，重置後要自己接下去，使用者常不在。條件全部成立才送，同一次重置每串只送一次：
+    //   ・重置時間＋RESEND_AFTER_RESET_MS 過了，用量端點也確認恢復（canSend）
+    //   ・過總閘（暫停、(old)、超過 14 天都不送）、這串沒有被別的分頁鎖住
+    //   ・腳本自己沒有待補送的訊息（有的話交給 retryPending 補送那一則，不另外送）
+    //   ・對話在重置之後沒有新訊息（最後一則的時間早於重置時間；有人在重置後送過就不插手）
+    //   ・輸入框有字：字 INPUT_STABLE_MS 沒變才當作寫好、照使用者自己按送出那樣送出（會附用量標記）；字還在改就等
+    //   ・輸入框是空的：最後一則是使用者的訊息（還沒得到回覆），或 Claude 的回覆不是正常結束（stop_reason 有值、不是 end_turn／stop_sequence），才送「繼續」。
+    //     上一輪正常做完的對話不送：Claude 收到沒頭沒尾的「繼續」可能自己找事做（使用者同意這條）。
+    //   推測待實機確認：被額度切斷的回覆在對話樹裡長什麼樣（stop_reason 的值、或根本沒存下來）；沒有 stop_reason 時只認「使用者的訊息沒得到回覆」。
+    const NORMAL_STOP = ['end_turn', 'stop_sequence'];
+    async function maybeResume() {
+        const cid = curCid(), C = TOOLS.cooldown;
+        if (!cid || !C || state.autoPending || state.retrying || state.resuming) return;
+        const reset = C.resetAt(), now = Date.now();
+        if (!reset || now < reset * 1000 + CFG.RESEND_AFTER_RESET_MS) return;
+        if (load('resumed:' + cid, 0) === reset || load('pend:' + cid, null)) return;
+        const L = state.last;
+        if (!L || L.cid !== cid || gate() || otherHolds(cid)) return;
+        if (L.lastAt && L.lastAt > reset * 1000) return;
+        const ed = document.querySelector(SEL.input); if (!ed) return;
+        const typed = ed.innerText.trim();
+        if (typed && now - (state.inputAt || now) < CFG.INPUT_STABLE_MS) return;
+        const cut = L.lastSender === 'human' || (L.lastSender === 'assistant' && L.lastStop && !NORMAL_STOP.includes(L.lastStop));
+        if (!typed && !cut) { save('resumed:' + cid, reset); return; } // 上一輪正常做完：這次重置不用接
+        state.resuming = true;
+        try {
+            const ok = await C.canSend();
+            if (ok === false || (ok === null && C.blocked())) return;   // 還沒恢復：下一次輪詢再看
+            if (!(await takeLock(cid)) || curCid() !== cid) return;
+            if (typed) {
+                // 照使用者自己按送出那樣：點送出鈕，經過用量標記的攔截（加標記後再送）
+                const btn = document.querySelector(SEL.send); if (!btn) { state.err = '重置後送出：找不到送出鈕'; render(); return; }
+                btn.click();
+                await sleep(1500);
+                if (ed.innerText.trim()) { state.err = '重置後送出：輸入框沒清空'; render(); return; }
+                state.resendLog = { t: now, msg: '額度重置後送出輸入框的字：' + typed.split('\n')[0] };
+            } else {
+                if (!(await fillSend(AUTO_PREFIX + '額度已重置，繼續。\n' + tagText(), '重置後繼續'))) return;
+                state.resendLog = { t: now, msg: '額度重置後已送「繼續」' };
+            }
+            save('resumed:' + cid, reset);
+            render();
+        } finally { state.resuming = false; }
+    }
+    PAGE.__ccmResume = maybeResume; // 測試用
+
+    // ── 4g. 手動強制換串（v0.9.0，使用者定案 2026-12-02）：腳本沒認到〔交接就緒〕時的退路 ──
+    // 使用者自己複製開場白，按面板的〔強制換串〕：讀剪貼簿，照交接流程（確認框 → 舊串改名 (old) → 開新串 → 貼上送出 → 新串改名）。
+    // 讀剪貼簿要在使用者點擊的當下（瀏覽器規定；Chrome 第一次會問權限，Firefox 每次跳「貼上」小鈕要再點一下）。
+    // v0.3.0 拿掉剪貼簿是因為自動交接沒有人點、讀不到；這裡是使用者親手按的，所以可以用。不經總閘：暫停時也能用。
+    async function forceHandover() {
+        let t = '';
+        try { t = await navigator.clipboard.readText(); }
+        catch (e) { state.forceMsg = '讀不到剪貼簿：' + (e && e.message || e); renderPanel(); return; }
+        t = (t || '').replace(/\r\n/g, '\n').replace(/\s+$/, '');
+        if (!t) { state.forceMsg = '剪貼簿是空的：先複製開場白再按'; renderPanel(); return; }
+        if (!TOOLS.handover) { state.forceMsg = '交接模組沒有載入'; renderPanel(); return; }
+        state.forceMsg = ''; closePanel();
+        TOOLS.handover.run(t, {}); // 不是 auto：會先跳確認框，顯示開場白前兩行與新舊名稱
+    }
+    PAGE.__ccmForce = forceHandover; // 測試用
     PAGE.__ccmRetry = retryPending; // 測試用
     function clearEd(ed) { const s = getSelection(); s.selectAllChildren(ed); document.execCommand('delete', false); }
     async function sendContext(who) {
@@ -635,6 +699,7 @@
         if (!el || !el.isConnected || el.style.display === 'none') { closePanel(); return; }
         const L = state.last, d = isDark();
         const r = el.getBoundingClientRect();
+        const old = isOldTitle();
         const fg = d ? '#eeeeee' : '#1f1f1f', dim = d ? '#a6a6a6' : '#767676', line = d ? 'rgba(255,255,255,.16)' : 'rgba(0,0,0,.10)';
         panel.style.cssText = 'position:fixed;z-index:2147483646;box-sizing:border-box;width:344px;padding:12px 14px;border-radius:8px;'
             + 'font-size:14px;line-height:20px;left:' + Math.round(r.left) + 'px;top:' + Math.round(r.bottom + 8) + 'px;max-height:calc(100vh - ' + Math.round(r.bottom + 24) + 'px);overflow:auto;'
@@ -644,6 +709,8 @@
         const typing = !!(ed && ed.innerText.trim());
         const row = (txt, css) => { const x = document.createElement('div'); x.style.cssText = css || ''; x.textContent = txt; return x; };
         const parts = [];
+        // v0.9.0：已交接的舊串只放一句說明（不放用量、續做、交接這些會催你動作的段落）
+        if (old) { const n = row('標題開頭是 (old)，腳本在這串不會自動做任何事；把 (old) 拿掉就恢復。', 'color:' + dim); n.className = 'ccm-old-note'; panel.replaceChildren(n); return; }
         if (L) {
             parts.push(row(man(L.C) + ' / ' + man(L.win) + '（' + Math.round(L.pct * 100) + '%）', 'font-weight:600'));
             const j = document.createElement('div'); j.style.marginTop = '8px';
@@ -675,6 +742,7 @@
         });
         act.append(b, why);
         parts.push(act);
+        parts.push(pauseSection(d, dim, line));
         parts.push(...autoSections(d, dim, line));
         panel.replaceChildren(...parts);
     }
@@ -709,6 +777,23 @@
         b.addEventListener('click', e => { e.stopPropagation(); if (!dis) onFlip(!on); });
         return b;
     }
+    // v0.9.0：自動觸發的總開關（跟 Tampermonkey 選單同一個狀態）。只關腳本自己動手的事，不用重新整理、不用停用腳本
+    function pauseSection(d, dim, line) {
+        const warnC = d ? '#ffd37a' : '#9a5b00', on = !isPaused(), g = gate();
+        const sec = document.createElement('div'); sec.className = 'ccm-sec-pause';
+        sec.style.cssText = 'margin-top:12px;padding-top:12px;border-top:1px solid ' + line;
+        const h = document.createElement('div'); h.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px';
+        const l = document.createElement('div'); l.style.cssText = 'display:flex;align-items:center;gap:8px';
+        l.append(toggle(d, on, false, v => setPaused(!v), '自動觸發'), '自動觸發');
+        const st = document.createElement('div'); st.className = 'ccm-status'; st.style.cssText = 'font-size:13px;line-height:18px;color:' + dim;
+        st.textContent = on ? '運作中' : '已暫停';
+        h.append(l, st); sec.append(h);
+        const sm = (txt, c) => { const x = document.createElement('div'); x.style.cssText = 'margin-top:6px;font-size:13px;line-height:18px;color:' + (c || dim); x.textContent = txt; return x; };
+        sec.append(sm(on ? '關掉後續做、交接、自動允許授權、補送、重置後繼續都會停著，打開後接著做；Tampermonkey 選單也能切換'
+                         : '所有自動動作都停著，打開後接著做；所有分頁、重新整理後都照舊，要你自己打開', on ? dim : warnC));
+        if (on && g === 'stale') sec.append(sm('這串最後一則超過 ' + CFG.STALE_DAYS + ' 天，腳本不自動；送出新訊息後恢復', warnC));
+        return sec;
+    }
     function autoSections(d, dim, line) {
         const o = opts(), L = state.last || {}, warnC = d ? '#ffd37a' : '#9a5b00';
         const div = (css, txt) => { const x = document.createElement('div'); x.style.cssText = css || ''; if (txt != null) x.textContent = txt; return x; };
@@ -735,6 +820,12 @@
         const st = !o.autoHandoff || !canH ? '沒有開啟' : '已自動交接 ' + n + ' 次';
         s2.append(head('自動交接', st, toggle(d, o.autoHandoff && canH, !canH, v => setOpt('autoHandoff', v), '自動交接')));
         s2.append(canH ? small('手動按「交接對話串」會把次數歸零（只是紀錄，沒有上限）') : Object.assign(small('「停下來時」選「歸檔交接」才能自動交接', warnC), { style: 'margin-top:6px;font-size:13px;line-height:18px;color:' + warnC }));
+        // v0.9.0：手動強制換串（腳本沒認到〔交接就緒〕時的退路）
+        const fb = document.createElement('button'); fb.type = 'button'; fb.textContent = '強制換串'; fb.className = 'ccm-force';
+        fb.style.cssText = 'margin-top:10px;height:28px;padding:0 12px;border-radius:9px;font:inherit;font-size:13px;cursor:pointer;background:' + (d ? 'rgba(255,255,255,.07)' : 'rgba(0,0,0,.05)') + ';border:1px solid ' + (d ? 'rgba(255,255,255,.10)' : 'rgba(0,0,0,.08)') + ';color:inherit';
+        fb.addEventListener('click', e => { e.stopPropagation(); forceHandover(); });
+        s2.append(fb, Object.assign(small('先複製開場白再按：照交接流程開新對話串（會先確認）'), { style: 'margin-top:6px;font-size:13px;line-height:18px;color:' + dim }));
+        if (state.forceMsg) s2.append(Object.assign(small(state.forceMsg, warnC), { style: 'margin-top:6px;font-size:13px;line-height:18px;color:' + warnC }));
         out.push(s2);
         // 自動允許授權
         const s3 = div('margin-top:12px;padding-top:12px;border-top:1px solid ' + line); s3.className = 'ccm-sec-allow';
@@ -775,6 +866,8 @@
     // 面板開著時，輸入框打字／清空要即時反映到〔校正〕的停用狀態
     setInterval(() => {
         if (state.calibWait && (Date.now() - state.calibWait.t > 90000 || (state.last && state.last.calib && state.last.calib.idx > state.calibWait.idx))) { state.calibWait = null; renderPanel(); }
+        const ed0 = document.querySelector(SEL.input), txt = ed0 ? ed0.innerText.trim() : '';
+        if (txt !== state.inputText) { state.inputText = txt; state.inputAt = Date.now(); } // 重置後送出輸入框的字：要知道字多久沒變了（maybeResume）
         if (panel) { const ed = document.querySelector(SEL.input); const t = !!(ed && ed.innerText.trim()); if (t !== panel.__typing) { panel.__typing = t; renderPanel(); } }
     }, 500);
 
@@ -785,23 +878,50 @@
         yellow: { color: '#F2B705', white: 0.6,  alpha: 0.65 }, // Z-Library 沒有黃，新調（mockup 定案）
         red:    { color: '#FF0000', white: 0.28, alpha: 0.65 },
     };
+    // v0.9.0 暫停自動觸發時：流光（漸層色帶沿燈條往右流、循環不斷，亮度不閃；使用者定，2026-12-02）。
+    // 顏色取語音輸入法「山形」的配色（bgtsai/VoiceInputTW tw/tw_wave.py 的 aurD／aurL，深淺色各一組）。
+    // 原本就有燈號（紅／黃／藍）時，流光與燈號交替淡入淡出（SWAP_S 一輪），兩種狀態都看得到；系統開了「減少動態效果」就只顯示不動的漸層。
+    // 結構：strip（淡入淡出）> a（燈號：交替）> a.inner（上色＋呼吸）；b（流光：交替＋裁切）> b.inner（寬 200%、往左平移一半＝無縫循環）。
+    // 呼吸、交替、淡入淡出各自動 opacity，放不同層才不會互相蓋掉（同 03 第㉓節）。
+    const FLOW = { dark: ['#3DF0D2', '#4FA3FF', '#A98BFF', '#FF7AC8'], light: ['#00A896', '#2B74E8', '#7E55EA', '#DB3E97'] };
+    const FLOW_S = 4;   // 流光走完一輪的秒數
+    const SWAP_S = 6;   // 流光與燈號交替一輪的秒數（各約一半，淡入淡出各約 0.6 秒）
     let strip = null;
     function renderStrip(kind) {
         if (!strip) {
             const st = document.createElement('style');
-            st.textContent = '@keyframes ccmBreathe{0%,100%{opacity:.35}50%{opacity:1}}';
+            st.textContent = '@keyframes ccmBreathe{0%,100%{opacity:.35}50%{opacity:1}}'
+                + '@keyframes ccmFlow{from{transform:translateX(0)}to{transform:translateX(-50%)}}'
+                + '@keyframes ccmSwapA{0%,40%{opacity:1}50%,90%{opacity:0}100%{opacity:1}}'
+                + '@keyframes ccmSwapB{0%,40%{opacity:0}50%,90%{opacity:1}100%{opacity:0}}';
             (document.head || document.documentElement).append(st);
             strip = document.createElement('div');
             strip.className = 'ccm-strip';
             strip.style.cssText = 'position:fixed;left:0;bottom:0;width:100%;height:4px;z-index:2147483000;pointer-events:none;opacity:0;transition:opacity 180ms ease';
-            strip.append(document.createElement('div'));
+            const a = document.createElement('div'); a.className = 'ccm-strip-a'; a.append(document.createElement('div'));
+            const b = document.createElement('div'); b.className = 'ccm-strip-b'; b.append(document.createElement('div'));
+            strip.append(a, b);
             document.body.append(strip);
         }
+        const paused = isPaused() && !isOldTitle() && CHAT_RE.test(location.pathname);
         strip.dataset.kind = kind || '';
-        if (!kind) { strip.style.opacity = '0'; return; }
-        const c = STRIP[kind], rgb = c.color.match(/\w\w/g).map(h => parseInt(h, 16)).join(',');
-        strip.firstChild.style.cssText = 'height:100%;width:100%;background:' + c.color + ';animation:ccmBreathe 1.4s ease-in-out infinite;'
-            + 'box-shadow:0 0 7px 1.4px rgba(255,255,255,' + c.white + '),0 0 9.8px 2.8px rgba(' + rgb + ',' + c.alpha + ')';
+        strip.dataset.paused = paused ? '1' : '';
+        if (!kind && !paused) { strip.style.opacity = '0'; return; }
+        const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const [a, b] = strip.children, both = !!kind && paused && !still;
+        const lay = 'position:absolute;left:0;top:0;width:100%;height:100%;';
+        if (kind) {
+            const c = STRIP[kind], rgb = c.color.match(/\w\w/g).map(h => parseInt(h, 16)).join(',');
+            a.firstChild.style.cssText = 'height:100%;width:100%;background:' + c.color + ';animation:ccmBreathe 1.4s ease-in-out infinite;'
+                + 'box-shadow:0 0 7px 1.4px rgba(255,255,255,' + c.white + '),0 0 9.8px 2.8px rgba(' + rgb + ',' + c.alpha + ')';
+        }
+        a.style.cssText = lay + 'display:' + (kind && (!paused || both) ? 'block' : 'none') + ';' + (both ? 'animation:ccmSwapA ' + SWAP_S + 's ease-in-out infinite' : '');
+        if (paused) {
+            const pal = FLOW[isDark() ? 'dark' : 'light'], g = [...pal, ...pal, pal[0]].join(','); // 兩輪顏色＋接回第一色：平移一半剛好接上，看不到接縫
+            const rgb = pal[1].match(/\w\w/g).map(h => parseInt(h, 16)).join(',');
+            b.firstChild.style.cssText = 'height:100%;width:200%;background:linear-gradient(90deg,' + g + ');' + (still ? '' : 'animation:ccmFlow ' + FLOW_S + 's linear infinite');
+            b.style.cssText = lay + 'overflow:hidden;box-shadow:0 0 7px 1.4px rgba(255,255,255,.3),0 0 9.8px 2.8px rgba(' + rgb + ',.55);' + (both ? 'animation:ccmSwapB ' + SWAP_S + 's ease-in-out infinite' : '');
+        } else b.style.cssText = lay + 'display:none';
         strip.style.opacity = '1';
     }
     function paint(level) {
