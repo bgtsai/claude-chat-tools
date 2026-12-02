@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Claude 對話工具
 // @namespace    https://github.com/bgtsai/claude-chat-tools
-// @version      0.10.1
+// @version      0.10.2
 // @description  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）。合併自 claude-context-meter、claude-context-usage-grid、claude-chat-handover、cooldown-flipclock
 // @author       bgtsai
 // @match        https://claude.ai/*
@@ -19,7 +19,7 @@
 // 用量沿用舊前綴 ccm:（localStorage），舊設定不用搬；交接只用 sessionStorage，方格圖不存東西。
 (function () {
     'use strict';
-    const TOOLS_VERSION = '0.10.1';
+    const TOOLS_VERSION = '0.10.2';
     const TOOLS = {}; // 模組之間的介面：handover.run（交接模組）、meter（用量模組的 state 與設定）
     // v0.9.0：為了 Tampermonkey 選單（暫停自動觸發）宣告了 @grant，腳本會跑在沙盒：沙盒的 window 不是頁面的 window。
     // 要包頁面自己的 fetch／XHR、要讓 Claude in Chrome 讀到的除錯物件，一律掛在 PAGE；寫成 window.fetch 只會改到沙盒副本、靜默失效（01 第⑤條）。
@@ -63,6 +63,7 @@
         STALE_DAYS: 14,               // v0.9.0：最後一則超過這麼多天的對話串不自動（使用者定，2026-12-02；翻舊資料用）
         LOCK_MS: 120000,              // v0.9.0：同一串開兩個分頁時，自動送出的鎖多久過期（拿到鎖的分頁被關掉，另一邊要能接手）
         TITLE_WAIT_MS: 20000,         // v0.9.0：讀不到標題時先不自動、最多等這麼久（舊對話載入時標題可能比對話樹晚出現）
+        CUT_WINDOW_MS: 300000,        // v0.10.2：送出後這麼久內出現額度用完＝這一輪被切斷（重置後要送「繼續」）
         INPUT_STABLE_MS: 60000,       // v0.9.0：重置後要把輸入框的字送出去，字要這麼久沒變才當作寫好了（使用者定）
         RESEND_POLL_MS: 30000,        // 多久看一次有沒有待補送    // 同一輪結束常連續觸發好幾次，合併成一次（節流，不是防手震）
     };
@@ -429,7 +430,8 @@
         const ed = document.querySelector(SEL.input); if (!ed) return;
         const typed = ed.innerText.trim();
         if (typed && now - (state.inputAt || now) < CFG.INPUT_STABLE_MS) return;
-        const cut = L.lastSender === 'human' || (L.lastSender === 'assistant' && L.lastStop && !NORMAL_STOP.includes(L.lastStop));
+        const cutMark = load('cut:' + cid, 0); // v0.10.2：送出後被額度擋住（被擋的那則常不會成為對話樹的最後一則，2026-12-02 實機）
+        const cut = (cutMark && cutMark < reset * 1000) || L.lastSender === 'human' || (L.lastSender === 'assistant' && L.lastStop && !NORMAL_STOP.includes(L.lastStop));
         if (!typed && !cut) { save('resumed:' + cid, reset); return; } // 上一輪正常做完：這次重置不用接
         state.resuming = true;
         try {
@@ -447,7 +449,7 @@
                 if (!(await fillSend(AUTO_PREFIX + '額度已重置，繼續。\n' + tagText(), '重置後繼續'))) return;
                 state.resendLog = { t: now, msg: '額度重置後已送「繼續」' };
             }
-            save('resumed:' + cid, reset);
+            save('resumed:' + cid, reset); localStorage.removeItem(LS + 'cut:' + cid);
             render();
         } finally { state.resuming = false; }
     }
@@ -880,7 +882,9 @@
     setInterval(() => {
         if (state.calibWait && (Date.now() - state.calibWait.t > 90000 || (state.last && state.last.calib && state.last.calib.idx > state.calibWait.idx))) { state.calibWait = null; renderPanel(); }
         const ed0 = document.querySelector(SEL.input), txt = ed0 ? ed0.innerText.trim() : '';
-        if (txt !== state.inputText) { state.inputText = txt; state.inputAt = Date.now(); } // 重置後送出輸入框的字：要知道字多久沒變了（maybeResume）
+        if (txt !== state.inputText) { state.inputText = txt; state.inputAt = Date.now(); }
+        { const cid = curCid(), C = TOOLS.cooldown, sa = cid ? load('sentAt:' + cid, 0) : 0; // v0.10.2：送出後被額度擋住＝這一輪被切斷
+          if (sa && C && C.blocked() && Date.now() - sa < CFG.CUT_WINDOW_MS && load('cut:' + cid, 0) < sa) save('cut:' + cid, Date.now()); } // 重置後送出輸入框的字：要知道字多久沒變了（maybeResume）
         if (panel) { const ed = document.querySelector(SEL.input); const t = !!(ed && ed.innerText.trim()); if (t !== panel.__typing) { panel.__typing = t; renderPanel(); } }
     }, 500);
 
@@ -978,9 +982,12 @@
             passSend = true; try { btn.click(); } finally { passSend = false; }
         }, 60);
     }
+    // v0.10.2：記下這串最後一次送出的時間（使用者、腳本都算）；之後出現額度用完就知道這一輪被切斷
+    function noteSend(ed) { const cid = curCid(); if (cid && ed && ed.innerText.trim() && !ed.innerText.trim().startsWith('/')) save('sentAt:' + cid, Date.now()); }
     document.addEventListener('keydown', e => {
         if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return; // 輸入法選字中的 Enter 不算送出
         const ed = e.target && e.target.closest && e.target.closest(SEL.input);
+        noteSend(ed);
         if (!shouldTag(ed)) return;
         e.preventDefault(); e.stopImmediatePropagation();
         tagAndSend(ed);
@@ -989,6 +996,7 @@
         const btn = e.target && e.target.closest && e.target.closest(SEL.send);
         if (!btn) return;
         const ed = document.querySelector(SEL.input);
+        noteSend(ed);
         if (!shouldTag(ed)) return;
         e.preventDefault(); e.stopImmediatePropagation();
         tagAndSend(ed);
