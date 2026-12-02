@@ -56,7 +56,9 @@ with sync_playwright() as p:
     b,pg=page(p,name,base(('assistant',rdy(len(op)+1))),opt={'autoHandoff':True},pre="localStorage.setItem('ccm:await:%s','1')"%CID)
     chk('字數不對不動作',pg.evaluate("!document.querySelector('.cho-toast')&&window.__ccm.err&&window.__ccm.err.includes('交接就緒')"));b.close()
     b,pg=page(p,name,base(('assistant',rdy(len(op)))))
-    chk('關著亮「可以交接了」',pg.evaluate("document.querySelector('.cho-btn').textContent.trim()")=='可以交接了');b.close()
+    chk('沒有等交接紀錄、開關關著也自動開新串（v0.10.1）',pg.evaluate("!!document.querySelector('.cho-toast')&&document.querySelector('.cho-toast').innerText.includes('自動交接沒有執行')"));b.close()
+    b,pg=page(p,name,base(('assistant',rdy(len(op)))),pre="localStorage.setItem('ccm:paused','true')")
+    chk('暫停時〔交接就緒〕不動作、只亮可以交接了',not pg.evaluate("!!document.querySelector('.cho-toast')") and pg.evaluate("document.querySelector('.cho-btn').textContent.trim()")=='可以交接了');b.close()
     # 手動交接：await=manual 時，自動交接開關關著也接著開新串；等待中按鈕顯示「交接準備中…」
     b,pg=page(p,name,base(('assistant',rdy(len(op)))),pre="localStorage.setItem('ccm:await:%s','\"manual\"')"%CID)
     chk('手動交接請求後自動接續',pg.evaluate("!!document.querySelector('.cho-toast')&&document.querySelector('.cho-toast').innerText.includes('自動交接沒有執行')"));b.close()

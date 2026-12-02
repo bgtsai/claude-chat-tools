@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Claude 對話工具
 // @namespace    https://github.com/bgtsai/claude-chat-tools
-// @version      0.10.0
+// @version      0.10.1
 // @description  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）。合併自 claude-context-meter、claude-context-usage-grid、claude-chat-handover、cooldown-flipclock
 // @author       bgtsai
 // @match        https://claude.ai/*
@@ -19,7 +19,7 @@
 // 用量沿用舊前綴 ccm:（localStorage），舊設定不用搬；交接只用 sessionStorage，方格圖不存東西。
 (function () {
     'use strict';
-    const TOOLS_VERSION = '0.10.0';
+    const TOOLS_VERSION = '0.10.1';
     const TOOLS = {}; // 模組之間的介面：handover.run（交接模組）、meter（用量模組的 state 與設定）
     // v0.9.0：為了 Tampermonkey 選單（暫停自動觸發）宣告了 @grant，腳本會跑在沙盒：沙盒的 window 不是頁面的 window。
     // 要包頁面自己的 fetch／XHR、要讓 Claude in Chrome 讀到的除錯物件，一律掛在 PAGE；寫成 window.fetch 只會改到沙盒副本、靜默失效（01 第⑤條）。
@@ -286,7 +286,12 @@
         const g = gate();
         if (g === 'old') { if (load('pend:' + cid, null)) { localStorage.removeItem(LS + 'pend:' + cid); render(); } return; } // 舊串的待補送直接丟掉：只是打開來看，重置後不該在這裡補送
         if (g === 'notitle') { setTimeout(scheduleRefresh, 1000); return; }
-        if (g) return;
+        if (g) {
+            // 暫停中、超過 14 天：〔交接就緒〕不自動開新串，但交接鈕照樣亮「可以交接了」，使用者要換可以自己按（v0.10.1）
+            const last = trunk[trunk.length - 1], t = last && last.sender === 'assistant' ? textOf(last) : '', rm = t.match(READY_RE);
+            if (rm) { const pr = parseReady(t, rm); if (pr.text && state.handoffText !== pr.text) { state.handoffText = pr.text; render(); } }
+            return;
+        }
         if (!(await takeLock(cid)) || curCid() !== cid) return;
         if (!autoFlow(cid, trunk, calib)) maybeAutoContext(cid, trunk, pct, calib);
     }
@@ -607,22 +612,30 @@
     }
 
     // ── 4d. 自動交接：讀〔交接就緒〕下面的程式碼區塊（不經剪貼簿）──
-    function handleReady(cid, last, txt, rm) {
-        if (load('ready:' + cid, '') === last.uuid) return;
+    // 〔交接就緒〕下面的開場白：要剛好一個程式碼區塊、字數對得上；不對回 { err }
+    function parseReady(txt, rm) {
         const N = +rm[1];
         const all = txt.match(/```[^\n]*\n[\s\S]*?\n```/g) || [];
         const bm = txt.slice(txt.indexOf(rm[0]) + rm[0].length).match(/```[^\n]*\n([\s\S]*?)\n```/);
-        if (all.length !== 1 || !bm || [...bm[1]].length !== N) {
-            state.err = '交接就緒：開場白要剛好一個程式碼區塊、' + N + ' 字（讀到 ' + all.length + ' 個、' + (bm ? [...bm[1]].length : 0) + ' 字），不動作';
-            render(); return; // 不記成已處理：每輪重檢、錯誤訊息一直留著
-        }
+        if (all.length !== 1 || !bm || [...bm[1]].length !== N)
+            return { err: '交接就緒：開場白要剛好一個程式碼區塊、' + N + ' 字（讀到 ' + all.length + ' 個、' + (bm ? [...bm[1]].length : 0) + ' 字），不動作' };
+        return { text: bm[1] };
+    }
+    function handleReady(cid, last, txt, rm) {
+        if (load('ready:' + cid, '') === last.uuid) return;
+        const pr = parseReady(txt, rm);
+        if (pr.err) { state.err = pr.err; render(); return; } // 不記成已處理：每輪重檢、錯誤訊息一直留著
+        const bm = [null, pr.text];
         save('ready:' + cid, last.uuid);
         state.handoffText = bm[1];
-        const o = opts(), n = load('ahn', 0);
+        // v0.10.1（使用者定案 2026-12-02）：〔交接就緒〕一出現就自動開新串，不再看「正在等交接」的紀錄。
+        // Claude 只在使用者同意換串、或腳本請它交接時才寫這行，出現就代表要換；舊版沒有紀錄時只亮「可以交接了」，
+        // 使用者在對話裡同意換串（不是按交接鈕）時就卡在那裡等人按。總閘（暫停、(old)、超過 14 天）在 runAutos 已經擋過。
+        // 「自動交接」開關只管〔建議交接〕要不要自動代送交接請求（handleSuggest）。
         const aw = load('await:' + cid, 0);
-        if ((aw === 'manual' || aw === 'suggest') && TOOLS.handover) { save('await:' + cid, 0); TOOLS.handover.run(bm[1], { auto: true }); }
-        else if (aw && o.autoHandoff && TOOLS.handover) {
-            save('ahn', n + 1); save('await:' + cid, 0);
+        if (TOOLS.handover) {
+            if (aw !== 'manual') save('ahn', load('ahn', 0) + 1); // 手動按交接鈕的不算自動交接次數（只是紀錄）
+            save('await:' + cid, 0);
             TOOLS.handover.run(bm[1], { auto: true });
         }
         render();
@@ -819,7 +832,7 @@
         const n = load('ahn', 0), canH = effOnStop(o) === 'handoff';
         const st = !o.autoHandoff || !canH ? '沒有開啟' : '已自動交接 ' + n + ' 次';
         s2.append(head('自動交接', st, toggle(d, o.autoHandoff && canH, !canH, v => setOpt('autoHandoff', v), '自動交接')));
-        s2.append(canH ? small('手動按「交接對話串」會把次數歸零（只是紀錄，沒有上限）') : Object.assign(small('「停下來時」選「歸檔交接」才能自動交接', warnC), { style: 'margin-top:6px;font-size:13px;line-height:18px;color:' + warnC }));
+        s2.append(canH ? small('Claude 寫〔建議交接〕時自動請它交接；〔交接就緒〕不管開關都會自動開新串') : Object.assign(small('「停下來時」選「歸檔交接」才能自動交接', warnC), { style: 'margin-top:6px;font-size:13px;line-height:18px;color:' + warnC }));
         // v0.9.0：手動強制換串（腳本沒認到〔交接就緒〕時的退路）
         const fb = document.createElement('button'); fb.type = 'button'; fb.textContent = '強制換串'; fb.className = 'ccm-force';
         fb.style.cssText = 'margin-top:10px;height:28px;padding:0 12px;border-radius:9px;font:inherit;font-size:13px;cursor:pointer;background:' + (d ? 'rgba(255,255,255,.07)' : 'rgba(0,0,0,.05)') + ';border:1px solid ' + (d ? 'rgba(255,255,255,.10)' : 'rgba(0,0,0,.08)') + ';color:inherit';
@@ -1793,7 +1806,7 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
   resumeRestore();
 
   // 測試用的進入點（不影響正常使用）
-  // 交接鈕的樣子（mockup 8 區）：平常／收到〔交接就緒〕但自動交接關著 →「可以交接了」（藍）／Claude 寫了〔建議交接〕→「建議交接」（藍）／執行中 →「交接中…」
+  // 交接鈕的樣子（mockup 8 區）：平常／收到〔交接就緒〕但暫停中或超過 14 天 →「可以交接了」（藍，v0.10.1 起其他情況會直接自動開新串）／Claude 寫了〔建議交接〕→「建議交接」（藍）／執行中 →「交接中…」
   function refreshLabel() {
     const b = document.querySelector('.cho-btn'); if (!b) return;
     // v0.9.0：標題開頭是 (old) 的串已經交接過，不會再交接；按了只會改出 (old)(old)，所以不顯示

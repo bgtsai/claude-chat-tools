@@ -3,6 +3,7 @@
 2026-11-13 在「小程式集合」對話串定案（那串原本在做 VoiceInputTW v1.7.0）。新 repo 建好後，把這份搬進新 repo 根目錄的 CLAUDE.md，這個分支資料夾就可以刪。
 
 ## 目前狀態（2026-12-02）
+- v0.10.1（2026-12-02，同一串，使用者定案）：〔交接就緒〕一出現就自動開新串，不再看 `await:<cid>`、不看自動交接開關（`handleReady`）。起因：使用者在選項卡同意換串、Claude 直接給〔交接就緒〕，v0.10.0 沒有等交接紀錄、只亮「可以交接了」卡住；使用者：已經同意就不該再要他按。暫停中、超過 14 天時不開新串、交接鈕照樣亮「可以交接了」（`runAutos` 裡用 `parseReady` 設 handoffText）；(old) 不動。自動交接開關改成只管〔建議交接〕要不要自動代送交接請求。`ahn` 手動交接以外都 +1。test_auto 改 2 項（反證 2 個）。**注意**：test_auto 剛重開 server.py 後第一次跑曾有 2 項面板測試失敗、重跑全過（原因沒查）。
 - v0.10.0（2026-12-02，小程式集合 VoiceInputTW 等新需求串，使用者定案、同意不畫 mockup 直接做＋截圖驗收）：
   - 重置後接著做 `maybeResume`（跟 retryPending 同一個 30 秒輪詢、回到分頁時）：重置時間＋30 秒、canSend 確認恢復、過總閘、沒被別的分頁鎖、沒有待補送（有就交給 retryPending）、最後一則早於重置時間、同一次重置每串一次（`resumed:<cid>`＝reset）。輸入框有字且 `INPUT_STABLE_MS`（60 秒）沒變 → 點送出鈕（經過標記攔截，附 [ctx]）；空的 → 最後一則是 human，或 assistant 的 `stop_reason` 有值且不是 end_turn／stop_sequence，才送「〔自動〕額度已重置，繼續。」；上一輪正常做完記 resumed 不送。**推測待實機確認**：被額度切斷的回覆在對話樹裡長什麼樣（stop_reason 的值，或根本沒存）。
   - 強制換串 `forceHandover`：面板「自動交接」段〔強制換串〕，使用者點擊時讀剪貼簿 → `TOOLS.handover.run(text, {})`（非 auto，跳確認框）。不經總閘。
