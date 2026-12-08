@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Claude 對話工具
 // @namespace    https://github.com/bgtsai/claude-chat-tools
-// @version      0.10.7
+// @version      0.10.8
 // @description  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）。合併自 claude-context-meter、claude-context-usage-grid、claude-chat-handover、cooldown-flipclock
 // @author       bgtsai
 // @match        https://claude.ai/*
@@ -19,7 +19,7 @@
 // 用量沿用舊前綴 ccm:（localStorage），舊設定不用搬；交接只用 sessionStorage，方格圖不存東西。
 (function () {
     'use strict';
-    const TOOLS_VERSION = '0.10.7';
+    const TOOLS_VERSION = '0.10.8';
     const TOOLS = {}; // 模組之間的介面：handover.run（交接模組）、meter（用量模組的 state 與設定）
     // v0.10.3：頁首（標題、⋯、Project 連結）集中在這裡找，兩個模組共用。
     // 2026-12-08 claude.ai 改版：沒有 [data-testid="session-title-split"] 了，頁首在 main 裡（外框有時是 toolbar「頁面工具」、有時是 banner）：
@@ -1487,7 +1487,8 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
   // v0.10.7：新版頁面（2026-12-09 實機「卡在 1/4」）點標題後的改名框沒有 data-testid="name-session"。
   // 改成也認「點完標題後拿到焦點的輸入框」，或頁首原本位置（main、不在訊息裡）新出現的文字輸入框。
   const findNameInput = () => {
-    const a = document.querySelector(SEL.nameInput);
+    // v0.10.8：實機（2026-12-09 Claude in Chrome 讀無障礙樹）點標題後出現的是 textbox「名稱」
+    const a = document.querySelector(SEL.nameInput) || [...document.querySelectorAll('input[aria-label]')].find(i => /^(名稱|名称|name)$/i.test(i.getAttribute('aria-label')) && !i.closest('article'));
     if (a) return a;
     const f = document.activeElement;
     if (f && (f.tagName === 'INPUT' || f.tagName === 'TEXTAREA') && f.closest('main') && !f.closest('article') && !f.closest(SEL.chatInput)) return f;
