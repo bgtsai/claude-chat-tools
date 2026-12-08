@@ -3,6 +3,7 @@
 2026-11-13 在「小程式集合」對話串定案（那串原本在做 VoiceInputTW v1.7.0）。新 repo 建好後，把這份搬進新 repo 根目錄的 CLAUDE.md，這個分支資料夾就可以刪。
 
 ## 目前狀態（2026-12-02）
+- v0.10.3（2026-12-08）：claude.ai 改版，頁首沒有 `[data-testid="session-title-split"]` 了，用量標籤和交接鈕掛不上。新頁首是 `main` 裡的 toolbar「頁面工具」：Project 連結 →（span 包著）標題按鈕 aria-label「<名稱>，重新命名工作階段」→「<名稱> 的更多選項」→ 活動面板等。訊息底下的「訊息操作」也是 toolbar，要排除 article 裡的。新增外層 `TOOLS.hdr()`（舊結構優先，找不到才用新的），兩個模組的標題、⋯、Project 連結都改走它。新結構是讀無障礙樹得到的（Claude in Chrome 在 claude.ai 跑不了 JS），沒有 data-testid 可用，靠 aria-label 文字（含簡體、英文）。**交接的改名流程（點標題進改名框 `input[data-testid="name-session"]`、備援選單的 `rename-session-trigger`）在新版還沒驗證。** 測試 `tests/test_header2.py`（新頁首夾具 `/chat/<id>?hdr=new`，4 項×2 引擎）。
 - v0.10.2（2026-12-02，小程式集合 RouteRain 串，使用者定案）：實機額度重置後沒接著做。使用者頁面資料：重置時間有記到、`resumed:<cid>`＝該次重置、對話樹最後一則是 Claude 的 end_turn——被擋住的那則（腳本送出的〔自動〕已校正用量）沒有成為對話樹的最後一則，`maybeResume` 判成「上一輪正常做完」不送。修法：送出（Enter／點送出鈕，含腳本自己送；/ 開頭不算）時記 `sentAt:<cid>`；500 ms 輪詢看到額度擋住且離送出 < `CUT_WINDOW_MS`（5 分鐘）→ 記 `cut:<cid>`；maybeResume 把「cut 早於重置時間」也當被切斷，送「繼續」後清掉。輸入框的字那次沒送：推測使用者檢查當下還沒打字、之後 60 秒內自己送了（未證實）。test_resume 加 4 項（反證 2 個抓到）；全部測試 Chromium＋Firefox 通過。
 - v0.10.1（2026-12-02，同一串，使用者定案）：〔交接就緒〕一出現就自動開新串，不再看 `await:<cid>`、不看自動交接開關（`handleReady`）。起因：使用者在選項卡同意換串、Claude 直接給〔交接就緒〕，v0.10.0 沒有等交接紀錄、只亮「可以交接了」卡住；使用者：已經同意就不該再要他按。暫停中、超過 14 天時不開新串、交接鈕照樣亮「可以交接了」（`runAutos` 裡用 `parseReady` 設 handoffText）；(old) 不動。自動交接開關改成只管〔建議交接〕要不要自動代送交接請求。`ahn` 手動交接以外都 +1。test_auto 改 2 項（反證 2 個）。**注意**：test_auto 剛重開 server.py 後第一次跑曾有 2 項面板測試失敗、重跑全過（原因沒查）。
 - v0.10.0（2026-12-02，小程式集合 VoiceInputTW 等新需求串，使用者定案、同意不畫 mockup 直接做＋截圖驗收）：

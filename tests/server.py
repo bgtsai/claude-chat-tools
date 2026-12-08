@@ -24,13 +24,16 @@ PAGE='''<html><body style="background:#fff"><div data-testid="chat-header"><div 
 <script>window.__redraw=()=>{const s=document.querySelector('[data-testid=session-title-split]');s.innerHTML=s.innerHTML.replace(/<span[^>]*ccm-meter[^>]*>.*?<\/span>/,'')}</script><div data-testid="chat-input" contenteditable="true"></div><script>/* Enter 由編輯器自己送出、不經過送出鈕（真實頁面推測如此，所以 Enter 要另外攔） */document.querySelector('[data-testid=chat-input]').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();const d=e.currentTarget;window.__sent=(window.__sent||[]).concat(d.innerText);d.innerText=''}})</script>
 <button data-testid="chat-input-send" onclick="window.__sent=(window.__sent||[]).concat(document.querySelector('[data-testid=chat-input]').innerText);document.querySelector('[data-testid=chat-input]').innerText=''">send</button>
 <script>fetch("/api/organizations/%s/ping").then(()=>fetch("/v1/code/sessions/cse_TEST?omit_bound_device=true"));</script></body></html>'''%ORG
+# v0.10.3：2026-12-08 改版後的頁首（main 裡的 toolbar「頁面工具」；訊息底下也有 toolbar，裡面放一顆帶「重新命名」的按鈕當干擾）
+NEWHDR='<main><div role="toolbar" aria-label="頁面工具" style="display:flex;align-items:center"><a href="/project/p1">專案</a><span><button aria-label="標題，重新命名工作階段"><span>標題</span></button></span><button aria-label="標題 的更多選項" style="width:28px;height:28px">…</button><button aria-label="活動面板">a</button></div><article><div role="toolbar" aria-label="訊息操作"><button aria-label="重新命名">r</button></div></article></main>'
+PAGE2='<meta charset="utf-8">'+PAGE.split('<script>window.__redraw',1)[0].split('<div data-testid="chat-header">',1)[0]+NEWHDR+'<script>window.__redraw'+PAGE.split('<script>window.__redraw',1)[1]
 class H(http.server.BaseHTTPRequestHandler):
     protocol_version='HTTP/1.1'
     def log_message(self,*a):pass
     def do_GET(self):
         p=self.path
         if p.startswith('/mode/'):MODE['tree']=p[6:];MODE['custom']=None;self._s(b'ok','text/plain')
-        elif p.startswith('/chat/'):self._s(PAGE.encode(),'text/html')
+        elif p.startswith('/chat/'):self._s((PAGE2 if 'hdr=new' in p else PAGE).encode(),'text/html')
         elif p.endswith('/usage'):self._s((MODE.get('usage') or '{}').encode(),'application/json')   # v0.7.0 額度冷卻：用量端點
         elif '/chat_conversations/' in p:self._s(json.dumps(tree(p)).encode(),'application/json')
         else:self._s(b'{}','application/json')

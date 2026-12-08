@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Claude 對話工具
 // @namespace    https://github.com/bgtsai/claude-chat-tools
-// @version      0.10.2
+// @version      0.10.3
 // @description  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）。合併自 claude-context-meter、claude-context-usage-grid、claude-chat-handover、cooldown-flipclock
 // @author       bgtsai
 // @match        https://claude.ai/*
@@ -19,8 +19,25 @@
 // 用量沿用舊前綴 ccm:（localStorage），舊設定不用搬；交接只用 sessionStorage，方格圖不存東西。
 (function () {
     'use strict';
-    const TOOLS_VERSION = '0.10.2';
+    const TOOLS_VERSION = '0.10.3';
     const TOOLS = {}; // 模組之間的介面：handover.run（交接模組）、meter（用量模組的 state 與設定）
+    // v0.10.3：頁首（標題、⋯、Project 連結）集中在這裡找，兩個模組共用。
+    // 2026-12-08 claude.ai 改版：沒有 [data-testid="session-title-split"] 了，頁首變成 main 裡的 toolbar「頁面工具」：
+    // Project 連結 → 標題按鈕（aria-label「<名稱>，重新命名工作階段」）→「<名稱> 的更多選項」按鈕 → 其他按鈕。訊息底下的「訊息操作」也是 toolbar，要排除 article 裡的。
+    // 舊結構先找，找不到才用新的（Claude in Chrome 在 claude.ai 上跑不了 JS，以上是讀無障礙樹得到的，沒有 data-testid 可用）。
+    TOOLS.hdr = () => {
+        const old = document.querySelector('[data-testid="session-title-split"]');
+        if (old) return { bar: old, title: old.querySelector('h2 button'), more: old.querySelector('button[aria-haspopup="menu"]'),
+            project: (document.querySelector('[data-testid="chat-header"]') || old).querySelector('a[href^="/project/"]') };
+        const RENAME = /重新命名|重命名|rename/i, MORE = /更多選項|更多选项|more options/i;
+        const bar = [...document.querySelectorAll('main [role="toolbar"]')].find(t => !t.closest('article')
+            && [...t.querySelectorAll('button')].some(b => RENAME.test(b.getAttribute('aria-label') || '')));
+        if (!bar) return { bar: null, title: null, more: null, project: null };
+        const btns = [...bar.querySelectorAll('button')];
+        const title = btns.find(b => RENAME.test(b.getAttribute('aria-label') || '')) || null;
+        const more = btns.find(b => MORE.test(b.getAttribute('aria-label') || '')) || (title && btns[btns.indexOf(title) + 1]) || null;
+        return { bar, title, more, project: bar.querySelector('a[href^="/project/"]') };
+    };
     // v0.9.0：為了 Tampermonkey 選單（暫停自動觸發）宣告了 @grant，腳本會跑在沙盒：沙盒的 window 不是頁面的 window。
     // 要包頁面自己的 fetch／XHR、要讓 Claude in Chrome 讀到的除錯物件，一律掛在 PAGE；寫成 window.fetch 只會改到沙盒副本、靜默失效（01 第⑤條）。
     // DOM、localStorage、事件跟頁面是同一份，不受沙盒影響。測試環境直接注入、沒有 unsafeWindow 時就是 window。
@@ -106,7 +123,7 @@
     //   notitle 標題還沒出來（舊對話載入時標題可能比對話樹晚；先不動，最多等 TITLE_WAIT_MS，之後當作不是 (old)）
     const TAB = Math.random().toString(36).slice(2, 10); // 這個分頁的代號（跨分頁的鎖用）
     const isPaused = () => !!load('paused', false);
-    const titleText = () => { const t = document.querySelector(SEL.title); return t ? (t.textContent || '').trim() : null; };
+    const titleText = () => { const t = TOOLS.hdr().title; return t ? (t.textContent || '').trim() : null; };
     const isOldTitle = () => /^\(old\)/.test(titleText() || '');
     function gate() {
         if (isPaused()) return 'paused';
@@ -649,8 +666,7 @@
     // 字級、高度照同一排的既有元件（03 第⑮節）：2026-11-12 量到 14px／行高 20、⌄ 高 28、交接鈕左邊距 8、圓角 8。
     let el = null;
     function mount() {
-        const split = document.querySelector(SEL.titleSplit);
-        const more = split && split.querySelector(SEL.moreBtn);
+        const more = TOOLS.hdr().more;
         if (!more) return false;
         if (!el) {
             el = document.createElement('span');
@@ -1006,7 +1022,7 @@
     let mountTimer = null;
     new MutationObserver(() => {
         if (mountTimer) return;
-        mountTimer = setTimeout(() => { mountTimer = null; try { const split = document.querySelector(SEL.titleSplit); if (split && (!el || !split.contains(el))) render(); } catch (e) { console.log('[ClaudeChatTools] 掛標籤失敗', e); } }, 300);
+        mountTimer = setTimeout(() => { mountTimer = null; try { const split = TOOLS.hdr().bar; if (split && (!el || !split.contains(el))) render(); } catch (e) { console.log('[ClaudeChatTools] 掛標籤失敗', e); } }, 300);
     }).observe(document, { childList: true, subtree: true }); // 觀察 document 本身：Chromium 在 document-start 時 documentElement 可能還是 null，observe 會丟例外、後面的程式整段不跑（測試實測）
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', render, { once: true }); else render();
     console.log('[ClaudeChatTools] 用量模組已載入');
@@ -1393,13 +1409,13 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
 
   // ---------- 讀頁面 ----------
   const q = (root, s) => (root ? root.querySelector(s) : null);
-  const getSplit = () => document.querySelector(SEL.titleSplit);
-  const getTitleBtn = () => q(getSplit(), SEL.titleBtn);
+  const getSplit = () => TOOLS.hdr().bar;
+  const getTitleBtn = () => TOOLS.hdr().title;
   const getTitle = () => {
     const b = getTitleBtn();
     return b ? b.textContent.trim() : '';
   };
-  const getProjectLink = () => q(document.querySelector(SEL.header), SEL.projectLink);
+  const getProjectLink = () => TOOLS.hdr().project;
   const findSendBtn = () => {
     for (const s of SEL.sendBtn) {
       const b = document.querySelector(s);
@@ -1433,7 +1449,7 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
     }
     if (!input) {
       // 備援：⌄ 選單 → 重新命名
-      const more = q(getSplit(), SEL.moreBtn);
+      const more = TOOLS.hdr().more;
       if (!more) throw new Error('找不到標題旁的 ⌄ 按鈕');
       more.click();
       const item = await waitFor(() => document.querySelector(SEL.renameMenuItem), WAIT_ELEMENT_MS, '選單的「重新命名」');
@@ -1768,8 +1784,8 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
     const split = getSplit();
     if (!split || !CHAT_PATH_RE.test(location.pathname)) return;
     if (split.querySelector('.cho-btn')) return;
-    const tb = q(split, SEL.titleBtn);
-    const more = q(split, SEL.moreBtn);
+    const tb = TOOLS.hdr().title;
+    const more = TOOLS.hdr().more;
     if (!tb || !more) return;
     const b = tb.cloneNode(true);
     b.classList.add('cho-btn');
