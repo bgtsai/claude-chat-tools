@@ -7,9 +7,10 @@ def check(n,c,d=''):
     global fails; print(('  PASS ' if c else '  FAIL ')+n,d); fails+=(not c)
 with sync_playwright() as p:
   for name in os.environ.get('ENGINES','chromium,firefox').split(','):
-    print(name); b=getattr(p,name).launch();pg=b.new_page()
-    pg.goto(BASE+'/mode/calib');pg.add_init_script(SRC);pg.goto(BASE+'/chat/'+CID+'?hdr=new');pg.wait_for_timeout(4000)
-    order=pg.evaluate("""()=>{const t=document.querySelector('main [role=toolbar]');return [...t.children].map(e=>e.id||e.className&&String(e.className).includes('cho-btn')&&'cho'||e.getAttribute('aria-label')||e.tagName)}""")
+   for hv in ['new','banner']:
+    print(name,hv); b=getattr(p,name).launch();pg=b.new_page()
+    pg.goto(BASE+'/mode/calib');pg.add_init_script(SRC);pg.goto(BASE+'/chat/'+CID+'?hdr='+hv);pg.wait_for_timeout(4000)
+    order=pg.evaluate("""()=>{const t=document.querySelector('main [role=toolbar], main [role=banner]');return [...t.children].map(e=>e.id||e.className&&String(e.className).includes('cho-btn')&&'cho'||e.getAttribute('aria-label')||e.tagName)}""")
     check('新頁首：⋯ → 用量 → 交接',order[:5]==['A','SPAN','標題 的更多選項','ccm-badge','cho'] or order[2:5]==['標題 的更多選項','ccm-badge','cho'],order)
     check('用量標籤看得到',pg.evaluate("(()=>{const e=document.querySelector('#ccm-badge');return !!e&&e.getClientRects().length>0&&/%/.test(e.textContent)})()"),pg.evaluate("(document.querySelector('#ccm-badge')||{}).textContent"))
     check('訊息底下的 toolbar 沒被掛',pg.evaluate("!document.querySelector('article #ccm-badge, article .cho-btn')"))

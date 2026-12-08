@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Claude 對話工具
 // @namespace    https://github.com/bgtsai/claude-chat-tools
-// @version      0.10.3
+// @version      0.10.4
 // @description  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）。合併自 claude-context-meter、claude-context-usage-grid、claude-chat-handover、cooldown-flipclock
 // @author       bgtsai
 // @match        https://claude.ai/*
@@ -19,10 +19,10 @@
 // 用量沿用舊前綴 ccm:（localStorage），舊設定不用搬；交接只用 sessionStorage，方格圖不存東西。
 (function () {
     'use strict';
-    const TOOLS_VERSION = '0.10.3';
+    const TOOLS_VERSION = '0.10.4';
     const TOOLS = {}; // 模組之間的介面：handover.run（交接模組）、meter（用量模組的 state 與設定）
     // v0.10.3：頁首（標題、⋯、Project 連結）集中在這裡找，兩個模組共用。
-    // 2026-12-08 claude.ai 改版：沒有 [data-testid="session-title-split"] 了，頁首變成 main 裡的 toolbar「頁面工具」：
+    // 2026-12-08 claude.ai 改版：沒有 [data-testid="session-title-split"] 了，頁首在 main 裡（外框有時是 toolbar「頁面工具」、有時是 banner）：
     // Project 連結 → 標題按鈕（aria-label「<名稱>，重新命名工作階段」）→「<名稱> 的更多選項」按鈕 → 其他按鈕。訊息底下的「訊息操作」也是 toolbar，要排除 article 裡的。
     // 舊結構先找，找不到才用新的（Claude in Chrome 在 claude.ai 上跑不了 JS，以上是讀無障礙樹得到的，沒有 data-testid 可用）。
     TOOLS.hdr = () => {
@@ -30,12 +30,18 @@
         if (old) return { bar: old, title: old.querySelector('h2 button'), more: old.querySelector('button[aria-haspopup="menu"]'),
             project: (document.querySelector('[data-testid="chat-header"]') || old).querySelector('a[href^="/project/"]') };
         const RENAME = /重新命名|重命名|rename/i, MORE = /更多選項|更多选项|more options/i;
-        const bar = [...document.querySelectorAll('main [role="toolbar"]')].find(t => !t.closest('article')
-            && [...t.querySelectorAll('button')].some(b => RENAME.test(b.getAttribute('aria-label') || '')));
-        if (!bar) return { bar: null, title: null, more: null, project: null };
-        const btns = [...bar.querySelectorAll('button')];
-        const title = btns.find(b => RENAME.test(b.getAttribute('aria-label') || '')) || null;
-        const more = btns.find(b => MORE.test(b.getAttribute('aria-label') || '')) || (title && btns[btns.indexOf(title) + 1]) || null;
+        // v0.10.4：外框不固定——網址直接開是 role=toolbar，從「最近項目」(/chats) 清單點進來是 role=banner（2026-12-08 實測）。
+        // 改用標題按鈕與「更多選項」當錨點，外框取兩者最近的共同祖先；排除訊息（article）與側欄（不在 main 裡）。
+        const inMain = b => b.closest('main') && !b.closest('article');
+        const lab = b => b.getAttribute('aria-label') || '';
+        const title = [...document.querySelectorAll('main button')].find(b => inMain(b) && RENAME.test(lab(b))) || null;
+        if (!title) return { bar: null, title: null, more: null, project: null };
+        let bar = title.parentElement, more = null;
+        for (let i = 0; bar && i < 6; i++, bar = bar.parentElement) {
+            more = [...bar.querySelectorAll('button')].find(b => b !== title && MORE.test(lab(b)));
+            if (more) break;
+        }
+        if (!more || !bar) return { bar: null, title, more: null, project: null };
         return { bar, title, more, project: bar.querySelector('a[href^="/project/"]') };
     };
     // v0.9.0：為了 Tampermonkey 選單（暫停自動觸發）宣告了 @grant，腳本會跑在沙盒：沙盒的 window 不是頁面的 window。

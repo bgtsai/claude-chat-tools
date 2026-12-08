@@ -26,6 +26,8 @@ PAGE='''<html><body style="background:#fff"><div data-testid="chat-header"><div 
 <script>fetch("/api/organizations/%s/ping").then(()=>fetch("/v1/code/sessions/cse_TEST?omit_bound_device=true"));</script></body></html>'''%ORG
 # v0.10.3：2026-12-08 改版後的頁首（main 裡的 toolbar「頁面工具」；訊息底下也有 toolbar，裡面放一顆帶「重新命名」的按鈕當干擾）
 NEWHDR='<main><div role="toolbar" aria-label="頁面工具" style="display:flex;align-items:center"><a href="/project/p1">專案</a><span><button aria-label="標題，重新命名工作階段"><span>標題</span></button></span><button aria-label="標題 的更多選項" style="width:28px;height:28px">…</button><button aria-label="活動面板">a</button></div><article><div role="toolbar" aria-label="訊息操作"><button aria-label="重新命名">r</button></div></article></main>'
+NEWHDR_B=NEWHDR.replace('<div role="toolbar" aria-label="頁面工具"','<header role="banner"',1).replace('</div><article>','</header><article>',1)   # v0.10.4：從 /chats 清單點進來時外框是 banner
+PAGE3='<meta charset="utf-8">'+PAGE.split('<script>window.__redraw',1)[0].split('<div data-testid="chat-header">',1)[0]+NEWHDR_B+'<script>window.__redraw'+PAGE.split('<script>window.__redraw',1)[1]
 PAGE2='<meta charset="utf-8">'+PAGE.split('<script>window.__redraw',1)[0].split('<div data-testid="chat-header">',1)[0]+NEWHDR+'<script>window.__redraw'+PAGE.split('<script>window.__redraw',1)[1]
 class H(http.server.BaseHTTPRequestHandler):
     protocol_version='HTTP/1.1'
@@ -33,7 +35,7 @@ class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         p=self.path
         if p.startswith('/mode/'):MODE['tree']=p[6:];MODE['custom']=None;self._s(b'ok','text/plain')
-        elif p.startswith('/chat/'):self._s((PAGE2 if 'hdr=new' in p else PAGE).encode(),'text/html')
+        elif p.startswith('/chat/'):self._s((PAGE3 if 'hdr=banner' in p else PAGE2 if 'hdr=new' in p else PAGE).encode(),'text/html')
         elif p.endswith('/usage'):self._s((MODE.get('usage') or '{}').encode(),'application/json')   # v0.7.0 額度冷卻：用量端點
         elif '/chat_conversations/' in p:self._s(json.dumps(tree(p)).encode(),'application/json')
         else:self._s(b'{}','application/json')
