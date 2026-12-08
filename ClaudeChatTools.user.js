@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Claude 對話工具
 // @namespace    https://github.com/bgtsai/claude-chat-tools
-// @version      0.10.4
+// @version      0.10.5
 // @description  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）。合併自 claude-context-meter、claude-context-usage-grid、claude-chat-handover、cooldown-flipclock
 // @author       bgtsai
 // @match        https://claude.ai/*
@@ -19,7 +19,7 @@
 // 用量沿用舊前綴 ccm:（localStorage），舊設定不用搬；交接只用 sessionStorage，方格圖不存東西。
 (function () {
     'use strict';
-    const TOOLS_VERSION = '0.10.4';
+    const TOOLS_VERSION = '0.10.5';
     const TOOLS = {}; // 模組之間的介面：handover.run（交接模組）、meter（用量模組的 state 與設定）
     // v0.10.3：頁首（標題、⋯、Project 連結）集中在這裡找，兩個模組共用。
     // 2026-12-08 claude.ai 改版：沒有 [data-testid="session-title-split"] 了，頁首在 main 裡（外框有時是 toolbar「頁面工具」、有時是 banner）：
@@ -81,6 +81,8 @@
         AUTO_RECHECK_TOOLS: 40,       // 上次校正後工具呼叫累積這麼多次就再送 /context（v0.8.0：截圖、工具輸出估算漏算，估算漲不動時 10% 條件永遠不成立）
         TAG_ON_SEND: true,            // 送出訊息時在尾端附用量標記，讓 Claude 每輪讀得到（使用者定案，2026-11-12）
         REFRESH_THROTTLE_MS: 1500,
+        WATCH_MS: 4000,               // v0.10.5 看畫面：每隔多久看一次對話區的字數
+        WATCH_STABLE: 2,              // 字數變了之後連續幾次沒再變（約 8 秒）＝這一輪寫完了，才重算
         RESEND_AFTER_RESET_MS: 30000, // 額度重置時間過後再等這麼久才補送（伺服器那邊的重置不一定準時）
         RESEND_RETRY_MS: 300000,      // 查了還沒恢復 → 這麼久之後再查
         STALE_DAYS: 14,               // v0.9.0：最後一則超過這麼多天的對話串不自動（使用者定，2026-12-02；翻舊資料用）
@@ -91,7 +93,7 @@
         RESEND_POLL_MS: 30000,        // 多久看一次有沒有待補送    // 同一輪結束常連續觸發好幾次，合併成一次（節流，不是防手震）
     };
     const LS = 'ccm:';                // localStorage 前綴（專案前綴，避免撞名）
-    const SESSION_RE = /\/v1\/code\/sessions\/cse_[A-Za-z0-9]+/;
+    const SESSION_RE = /\/v1\/(?:code\/)?sessions\/[a-z]+_[A-Za-z0-9]+/; // v0.10.5：前綴放寬（cse_ 以外、沒有 code/ 也算）
     const ORG_RE = /\/api\/organizations\/([0-9a-f-]{36})\//;
     const CHAT_RE = /\/chat\/([0-9a-f-]{36})/;
     const CTX_HEAD = '## Context' + ' Usage'; // 拆開寫：避免本檔被別的工具用文字搜尋時誤判
@@ -193,6 +195,22 @@
         const wait = Math.max(0, CFG.REFRESH_THROTTLE_MS - (Date.now() - lastRun));
         timer = setTimeout(() => { timer = null; lastRun = Date.now(); refresh().catch(e => { state.err = 'refresh: ' + e; render(); }); }, wait);
     }
+
+    // v0.10.5：claude.ai 2026-12 改版後，頁面不一定再 GET /v1/code/sessions/cse_…（語音輸入法_V40 串 2026-12-09：
+    // 整串標記停在第一次算的 13.8 萬、/context 實測 42.4 萬；〔續做〕也沒接，因為自動判斷都跟在重算後面）。
+    // 改成也看畫面：對話區字數變了、而且連續 WATCH_STABLE 次沒再變（這一輪寫完了）就重算，不靠特定網址。
+    // 用 textContent 不用 innerText：不觸發版面計算，長對話每 4 秒讀一次也不卡。
+    let wdDone = -1, wdSeen = -1, wdStable = 0;
+    function watchTick() {
+        try {
+            if (document.hidden || !CHAT_RE.test(location.pathname)) return;
+            const n = ((document.querySelector('main') || document.body || {}).textContent || '').length;
+            if (n !== wdSeen) { wdSeen = n; wdStable = 0; return; }
+            if (n === wdDone) return;
+            if (++wdStable >= CFG.WATCH_STABLE) { wdDone = n; scheduleRefresh(); }
+        } catch (e) { state.err = 'watch: ' + e; }
+    }
+    setInterval(watchTick, CFG.WATCH_MS);
 
     // ── 2. 估算 ──
     function estTokens(s) {

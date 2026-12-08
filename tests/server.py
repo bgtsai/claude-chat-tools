@@ -35,6 +35,7 @@ class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         p=self.path
         if p.startswith('/mode/'):MODE['tree']=p[6:];MODE['custom']=None;self._s(b'ok','text/plain')
+        elif p.startswith('/chat/') and 'nosess=1' in p:self._s(PAGE.replace('.then(()=>fetch("/v1/code/sessions/cse_TEST?omit_bound_device=true"))','').encode(),'text/html')   # v0.10.5：改版後頁面不 GET 工作階段
         elif p.startswith('/chat/'):self._s((PAGE3 if 'hdr=banner' in p else PAGE2 if 'hdr=new' in p else PAGE).encode(),'text/html')
         elif p.endswith('/usage'):self._s((MODE.get('usage') or '{}').encode(),'application/json')   # v0.7.0 額度冷卻：用量端點
         elif '/chat_conversations/' in p:self._s(json.dumps(tree(p)).encode(),'application/json')
