@@ -29,6 +29,9 @@ NEWHDR='<main><div role="toolbar" aria-label="頁面工具" style="display:flex;
 NEWHDR_B=NEWHDR.replace('<div role="toolbar" aria-label="頁面工具"','<header role="banner"',1).replace('</div><article>','</header><article>',1)   # v0.10.4：從 /chats 清單點進來時外框是 banner
 PAGE3='<meta charset="utf-8">'+PAGE.split('<script>window.__redraw',1)[0].split('<div data-testid="chat-header">',1)[0]+NEWHDR_B+'<script>window.__redraw'+PAGE.split('<script>window.__redraw',1)[1]
 PAGE2='<meta charset="utf-8">'+PAGE.split('<script>window.__redraw',1)[0].split('<div data-testid="chat-header">',1)[0]+NEWHDR+'<script>window.__redraw'+PAGE.split('<script>window.__redraw',1)[1]
+REN='''<script>document.addEventListener('click',e=>{const b=e.target.closest('button[aria-label$="重新命名工作階段"]');if(!b)return;
+const i=document.createElement('input');i.value=b.textContent.trim();b.replaceWith(i);i.focus();
+i.addEventListener('keydown',k=>{if(k.key!=='Enter')return;const n=document.createElement('button');n.setAttribute('aria-label',i.value+'，重新命名工作階段');n.innerHTML='<span>'+i.value+'</span>';i.replaceWith(n);});},true);</script>'''
 class H(http.server.BaseHTTPRequestHandler):
     protocol_version='HTTP/1.1'
     def log_message(self,*a):pass
@@ -36,6 +39,7 @@ class H(http.server.BaseHTTPRequestHandler):
         p=self.path
         if p.startswith('/mode/'):MODE['tree']=p[6:];MODE['custom']=None;self._s(b'ok','text/plain')
         elif p.startswith('/chat/') and 'nosess=1' in p:self._s(PAGE.replace('.then(()=>fetch("/v1/code/sessions/cse_TEST?omit_bound_device=true"))','').encode(),'text/html')   # v0.10.5：改版後頁面不 GET 工作階段
+        elif p.startswith('/chat/') and 'hdr=ren' in p:self._s((PAGE2+REN).encode(),'text/html')   # v0.10.7：點標題變成沒有 testid 的輸入框
         elif p.startswith('/chat/'):self._s((PAGE3 if 'hdr=banner' in p else PAGE2 if 'hdr=new' in p else PAGE).encode(),'text/html')
         elif p.endswith('/usage'):self._s((MODE.get('usage') or '{}').encode(),'application/json')   # v0.7.0 額度冷卻：用量端點
         elif '/chat_conversations?' in p:self._s((MODE.get('list') or '[]').encode(),'application/json')   # v0.10.6 對話清單

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Claude 對話工具
 // @namespace    https://github.com/bgtsai/claude-chat-tools
-// @version      0.10.6
+// @version      0.10.7
 // @description  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）。合併自 claude-context-meter、claude-context-usage-grid、claude-chat-handover、cooldown-flipclock
 // @author       bgtsai
 // @match        https://claude.ai/*
@@ -19,7 +19,7 @@
 // 用量沿用舊前綴 ccm:（localStorage），舊設定不用搬；交接只用 sessionStorage，方格圖不存東西。
 (function () {
     'use strict';
-    const TOOLS_VERSION = '0.10.6';
+    const TOOLS_VERSION = '0.10.7';
     const TOOLS = {}; // 模組之間的介面：handover.run（交接模組）、meter（用量模組的 state 與設定）
     // v0.10.3：頁首（標題、⋯、Project 連結）集中在這裡找，兩個模組共用。
     // 2026-12-08 claude.ai 改版：沒有 [data-testid="session-title-split"] 了，頁首在 main 裡（外框有時是 toolbar「頁面工具」、有時是 banner）：
@@ -1484,23 +1484,33 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
     input.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
+  // v0.10.7：新版頁面（2026-12-09 實機「卡在 1/4」）點標題後的改名框沒有 data-testid="name-session"。
+  // 改成也認「點完標題後拿到焦點的輸入框」，或頁首原本位置（main、不在訊息裡）新出現的文字輸入框。
+  const findNameInput = () => {
+    const a = document.querySelector(SEL.nameInput);
+    if (a) return a;
+    const f = document.activeElement;
+    if (f && (f.tagName === 'INPUT' || f.tagName === 'TEXTAREA') && f.closest('main') && !f.closest('article') && !f.closest(SEL.chatInput)) return f;
+    return [...document.querySelectorAll('main input[type="text"], main input:not([type])')].find(i => !i.closest('article') && i.offsetParent) || null;
+  };
   async function renameCurrent(name) {
     if (getTitle() === name) return;
-    let input = document.querySelector(SEL.nameInput);
+    const h0 = TOOLS.hdr();               // 點標題之前先記下：點了之後標題按鈕會變成輸入框，再找就找不到 ⌄
+    let input = findNameInput();
     if (!input) {
-      const tb = getTitleBtn();
+      const tb = h0.title;
       if (!tb) throw new Error('找不到標題按鈕');
       tb.click();
-      input = await waitFor(() => document.querySelector(SEL.nameInput), 2000, '改名輸入框').catch(() => null);
+      input = await waitFor(findNameInput, 2000, '改名輸入框').catch(() => null);
     }
     if (!input) {
       // 備援：⌄ 選單 → 重新命名
-      const more = TOOLS.hdr().more;
+      const more = h0.more && h0.more.isConnected ? h0.more : TOOLS.hdr().more;
       if (!more) throw new Error('找不到標題旁的 ⌄ 按鈕');
       more.click();
       const item = await waitFor(() => document.querySelector(SEL.renameMenuItem), WAIT_ELEMENT_MS, '選單的「重新命名」');
       item.click();
-      input = await waitFor(() => document.querySelector(SEL.nameInput), WAIT_ELEMENT_MS, '改名輸入框');
+      input = await waitFor(findNameInput, WAIT_ELEMENT_MS, '改名輸入框');
     }
     input.focus();
     setInputValue(input, name);
@@ -1509,7 +1519,7 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
       await waitFor(() => getTitle() === name, WAIT_ELEMENT_MS, '標題變成新名稱');
     } catch (e) {
       // Enter 沒生效時，試一次失焦送出
-      const still = document.querySelector(SEL.nameInput);
+      const still = findNameInput();
       if (still) still.blur();
       await waitFor(() => getTitle() === name, WAIT_ELEMENT_MS, `標題變成「${name}」`);
     }
@@ -1899,7 +1909,7 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
   }
   setInterval(refreshLabel, 500);
   TOOLS.handover = { run: (text, o) => onHandoverClick(text, o) };
-  PAGE.__cho = { VERSION, computeNames, run: (t, o) => onHandoverClick(t, o) }; // run：測試用
+  PAGE.__cho = { VERSION, computeNames, run: (t, o) => onHandoverClick(t, o), rename: renameCurrent }; // run、rename：測試用
   log(`v${VERSION} 已載入`);
     });
 
