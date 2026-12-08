@@ -5,6 +5,8 @@ from playwright.sync_api import sync_playwright
 SRC=open(sys.argv[1],encoding='utf-8').read()
 MUT={'no_watch':[('    setInterval(watchTick, CFG.WATCH_MS);\n','')],
      'old_re':[('/\\/v1\\/(?:code\\/)?sessions\\/[a-z]+_[A-Za-z0-9]+/','/\\/v1\\/code\\/sessions\\/cse_[A-Za-z0-9]+/')],
+     'first_main':[("const n = ((document.body || {}).textContent || '').length;","const n = ((document.querySelector('main') || document.body || {}).textContent || '').length;")],
+     'no_list':[('    setInterval(listTick, CFG.LIST_MS);','')],
      'eager':[('if (n !== wdSeen) { wdSeen = n; wdStable = 0; return; }','if (n !== wdSeen) { wdSeen = n; wdDone = n; scheduleRefresh(); return; }')]}
 if len(sys.argv)>2:
     for a,b in MUT[sys.argv[2]]: assert SRC.count(a)==1,a; SRC=SRC.replace(a,b)
@@ -26,6 +28,8 @@ with sync_playwright() as p:
     b=getattr(p,name).launch();pg=b.new_context().new_page()
     pg.goto(BASE+'/mode/x');put(T(('human',X(10000))));pg.add_init_script(SRC)
     pg.goto(BASE+'/chat/'+CID+'?nosess=1')
+    # v0.10.6：頁面上另外有個不會變的 main（實機新版頁面），對話內容長在 main 外面也要看得到
+    pg.evaluate("document.body.prepend(Object.assign(document.createElement('main'),{textContent:'側欄'}))")
     pg.wait_for_timeout(14000)
     L=last(pg);c1=L and L['C']
     chk('沒有工作階段 GET 也會算（畫面穩定後）',bool(L) and L['estNow']>=9000,c1)
@@ -42,7 +46,18 @@ with sync_playwright() as p:
     put(T(('human',X(10000)),('assistant',X(90000))))
     pg.wait_for_timeout(10000)
     chk('畫面沒變不重算',last(pg)['C']==c2,last(pg)['C'])
+    # v0.10.6：畫面不動、只有對話清單的狀態從 running 變成結束 → 也重算
+    lst=lambda st,u:urllib.request.urlopen(urllib.request.Request(BASE+'/list',data=json.dumps([{"uuid":CID,"updated_at":u,"live_status":st,"current_leaf_message_uuid":"x"}]).encode(),method='POST')).read()
+    c2=last(pg)['C']
+    lst('running','t1');pg.wait_for_timeout(11000)
+    put(T(('human',X(10000)),('assistant',X(120000))))
+    lst('running','t2');pg.wait_for_timeout(11000)
+    chk('還在 running 不重算',last(pg)['C']==c2,last(pg)['C'])
+    lst('','t3');pg.wait_for_timeout(12000)
+    chk('清單狀態結束就重算（畫面沒動）',last(pg)['C']>c2,[c2,last(pg)['C']])
+    c2=last(pg)['C']
     # 工作階段網址前綴放寬：/v1/sessions/session_… 也觸發
+    put(T(('human',X(10000)),('assistant',X(160000))))
     pg.evaluate("fetch('/v1/sessions/session_ABC123')");pg.wait_for_timeout(3500)
     chk('新網址格式也觸發重算',last(pg)['C']>c2,[c2,last(pg)['C']])
     b.close()

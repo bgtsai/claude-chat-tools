@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Claude 對話工具
 // @namespace    https://github.com/bgtsai/claude-chat-tools
-// @version      0.10.5
+// @version      0.10.6
 // @description  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）。合併自 claude-context-meter、claude-context-usage-grid、claude-chat-handover、cooldown-flipclock
 // @author       bgtsai
 // @match        https://claude.ai/*
@@ -19,7 +19,7 @@
 // 用量沿用舊前綴 ccm:（localStorage），舊設定不用搬；交接只用 sessionStorage，方格圖不存東西。
 (function () {
     'use strict';
-    const TOOLS_VERSION = '0.10.5';
+    const TOOLS_VERSION = '0.10.6';
     const TOOLS = {}; // 模組之間的介面：handover.run（交接模組）、meter（用量模組的 state 與設定）
     // v0.10.3：頁首（標題、⋯、Project 連結）集中在這裡找，兩個模組共用。
     // 2026-12-08 claude.ai 改版：沒有 [data-testid="session-title-split"] 了，頁首在 main 裡（外框有時是 toolbar「頁面工具」、有時是 banner）：
@@ -82,6 +82,8 @@
         TAG_ON_SEND: true,            // 送出訊息時在尾端附用量標記，讓 Claude 每輪讀得到（使用者定案，2026-11-12）
         REFRESH_THROTTLE_MS: 1500,
         WATCH_MS: 4000,               // v0.10.5 看畫面：每隔多久看一次對話區的字數
+        LIST_MS: 10000,               // v0.10.6 每 10 秒查一次對話清單裡這串的狀態
+        LIST_LIMIT: 10,
         WATCH_STABLE: 2,              // 字數變了之後連續幾次沒再變（約 8 秒）＝這一輪寫完了，才重算
         RESEND_AFTER_RESET_MS: 30000, // 額度重置時間過後再等這麼久才補送（伺服器那邊的重置不一定準時）
         RESEND_RETRY_MS: 300000,      // 查了還沒恢復 → 這麼久之後再查
@@ -204,13 +206,33 @@
     function watchTick() {
         try {
             if (document.hidden || !CHAT_RE.test(location.pathname)) return;
-            const n = ((document.querySelector('main') || document.body || {}).textContent || '').length;
+            // v0.10.6：看整頁，不看第一個 main。v0.10.5 實機（2026-12-09）：載入時重算一次後標記就不動了——
+            // 新版頁面的第一個 main 不是對話區（字數不變），對話內容長在別處
+            const n = ((document.body || {}).textContent || '').length;
             if (n !== wdSeen) { wdSeen = n; wdStable = 0; return; }
             if (n === wdDone) return;
             if (++wdStable >= CFG.WATCH_STABLE) { wdDone = n; scheduleRefresh(); }
         } catch (e) { state.err = 'watch: ' + e; }
     }
     setInterval(watchTick, CFG.WATCH_MS);
+
+    // v0.10.6 第二個訊號：對話清單 API 裡這串的 updated_at／live_status（2026-12-09 用 Claude in Chrome 看到：
+    // Claude 工作時 live_status＝"running"）。有變、而且不是 running＝這一輪結束了 → 重算。不靠畫面結構也不靠哪個請求。
+    let lsKey = '';
+    async function listTick() {
+        try {
+            const cm = location.pathname.match(CHAT_RE);
+            if (document.hidden || !cm || !state.orgId) return;
+            const r = await origFetch('/api/organizations/' + state.orgId + '/chat_conversations?limit=' + CFG.LIST_LIMIT, { credentials: 'include' });
+            if (!r.ok) return;
+            const c = ((await r.json()) || []).find(x => x && x.uuid === cm[1]);
+            if (!c) return;
+            const k = (c.updated_at || '') + '|' + (c.current_leaf_message_uuid || '') + '|' + (c.live_status || '');
+            state.live = c.live_status || '';
+            if (k !== lsKey) { const first = !lsKey; lsKey = k; if (!first && c.live_status !== 'running') scheduleRefresh(); }
+        } catch (e) { state.err = 'list: ' + e; }
+    }
+    setInterval(listTick, CFG.LIST_MS);
 
     // ── 2. 估算 ──
     function estTokens(s) {

@@ -38,11 +38,13 @@ class H(http.server.BaseHTTPRequestHandler):
         elif p.startswith('/chat/') and 'nosess=1' in p:self._s(PAGE.replace('.then(()=>fetch("/v1/code/sessions/cse_TEST?omit_bound_device=true"))','').encode(),'text/html')   # v0.10.5：改版後頁面不 GET 工作階段
         elif p.startswith('/chat/'):self._s((PAGE3 if 'hdr=banner' in p else PAGE2 if 'hdr=new' in p else PAGE).encode(),'text/html')
         elif p.endswith('/usage'):self._s((MODE.get('usage') or '{}').encode(),'application/json')   # v0.7.0 額度冷卻：用量端點
+        elif '/chat_conversations?' in p:self._s((MODE.get('list') or '[]').encode(),'application/json')   # v0.10.6 對話清單
         elif '/chat_conversations/' in p:self._s(json.dumps(tree(p)).encode(),'application/json')
         else:self._s(b'{}','application/json')
     def do_POST(self):
         n=int(self.headers.get('content-length',0)); body=self.rfile.read(n).decode()
         if self.path=='/usage': MODE['usage']=body or None
+        elif self.path=='/list': MODE['list']=body or None
         else: MODE['custom']=body or None
         self._s(b'ok','text/plain')
     def _s(self,b,ct):
