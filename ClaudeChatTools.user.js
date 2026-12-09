@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Claude 對話工具
 // @namespace    https://github.com/bgtsai/claude-chat-tools
-// @version      0.11.0
+// @version      0.12.0
 // @description  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）。合併自 claude-context-meter、claude-context-usage-grid、claude-chat-handover、cooldown-flipclock
 // @author       bgtsai
 // @match        https://claude.ai/*
@@ -19,7 +19,7 @@
 // 用量沿用舊前綴 ccm:（localStorage），舊設定不用搬；交接只用 sessionStorage，方格圖不存東西。
 (function () {
     'use strict';
-    const TOOLS_VERSION = '0.11.0';
+    const TOOLS_VERSION = '0.12.0';
     const TOOLS = {}; // 模組之間的介面：handover.run（交接模組）、meter（用量模組的 state 與設定）
     // v0.10.3：頁首（標題、⋯、Project 連結）集中在這裡找，兩個模組共用。
     // 2026-12-08 claude.ai 改版：沒有 [data-testid="session-title-split"] 了，頁首在 main 裡（外框有時是 toolbar「頁面工具」、有時是 banner）：
@@ -190,7 +190,12 @@
             const mo = u.match(ORG_RE);
             if (mo) state.orgId = mo[1];
             const me = (a[1] && a[1].method) || (a[0] && a[0].method) || 'GET';
-            if (me === 'GET' && SESSION_RE.test(u)) scheduleRefresh();
+            if (me === 'GET' && SESSION_RE.test(u)) {
+                // v0.12.0：記下這串的工作階段 id，之後自己讀伺服器的實際用量
+                const ms = u.match(/\/v1\/code\/sessions\/(cse_[A-Za-z0-9]+)/), cid = curCid();
+                if (ms && cid) save('sid:' + cid, ms[1]);
+                scheduleRefresh();
+            }
         } catch (e) { state.err = 'hook: ' + e; }
         return r;
     };
@@ -317,6 +322,45 @@
         return lastOne;
     }
 
+    /**
+     * v0.12.0：伺服器記錄的實際上下文用量（GET /v1/code/sessions/<cse_…> 的 external_metadata.context_usage：used_tokens／max_tokens）。
+     * 這是觸發壓縮看的那個數字（截圖、工具輸出、系統注入的檔案都算在內），不佔上下文、約 4 KB。
+     * 2026-12-09 Route Rain_V9 串在使用者 Console 實測：used_tokens 505732 對上 /context 47.6 萬＋一輪。
+     * 工作階段 id：頁面自己 GET 的網址（fetch 攔截時存 sid:<cid>）→ 用 tag「bard-conversation:<cid>」查清單（推測，未實測）。
+     * 讀不到回 null，照舊用估算＋/context。
+     */
+    async function serverUsage(cid) {
+        const H = { headers: { 'anthropic-version': '2023-06-01' }, credentials: 'include' };
+        let sid = load('sid:' + cid, '');
+        try {
+            if (!sid) {
+                const r = await origFetch('/v1/code/sessions?tags=' + encodeURIComponent('bard-conversation:' + cid) + '&limit=5&omit_bound_device=true', H);
+                if (r.ok) { const j = await r.json(); const d = (j && j.data || []).find(x => x && /^cse_/.test(x.id || '')); if (d) { sid = d.id; save('sid:' + cid, sid); } }
+            }
+            if (!sid) return null;
+            const r = await origFetch('/v1/code/sessions/' + sid + '?omit_bound_device=true', H);
+            if (!r.ok) return null;
+            const j = await r.json(), o = (j && j.response_shape) || j || {};
+            const cu = o.external_metadata && o.external_metadata.context_usage;
+            if (!cu || !(cu.used_tokens >= 0) || !(cu.max_tokens > 0)) return null;
+            return { used: cu.used_tokens, max: cu.max_tokens, sid };
+        } catch (e) { return null; }
+    }
+    /** v0.12.0：用伺服器用量記壓縮——比上一次讀到的少掉 30% 以上就算壓縮過（壓縮前最後一次的值記進 compactLog） */
+    function logServerCompaction(cid, trunk, su) {
+        const prev = load('su:' + cid, null), now = Date.now(), n = toolCallsSince(trunk, -1);
+        if (prev && su.used < prev.used * CFG.COMPACT_DROP) {
+            const log = load('compactLog', []);
+            log.push({ cid, idx: trunk.length, before: prev.used, beforeAt: prev.t, after: su.used, afterAt: now, win: su.max,
+                tools: Math.max(0, n - (prev.n || 0)), gap: now - prev.t >= CFG.GAP_RECHECK_MS, src: '伺服器' });
+            save('compactLog', log.slice(-CFG.COMPACT_LOG_MAX));
+        }
+        save('su:' + cid, { used: su.used, t: now, n });
+        const log = load('compactLog', []);
+        for (let i = log.length - 1; i >= 0; i--) if (log[i].cid === cid) return log[i];
+        return null;
+    }
+
     async function refresh() {
         const cm = location.pathname.match(CHAT_RE);
         if (!cm || !state.orgId) return;
@@ -347,10 +391,14 @@
         if (calib) save('lastCalib', kc.trusted ? { fixed: calib.fixed, k: kc.k, win: calib.win, at: Date.now() } : { ...(g || {}), fixed: calib.fixed, win: calib.win, at: Date.now() });
         const fixed = calib ? calib.fixed : (g ? g.fixed : CFG.DEFAULT_FIXED);
         const k = calib ? kc.k : (g && g.k ? g.k : CFG.DEFAULT_K);
-        const win = calib ? calib.win : (g ? g.win : CFG.DEFAULT_WINDOW);
+        const winEst = calib ? calib.win : (g ? g.win : CFG.DEFAULT_WINDOW);
         // 有校正點：從最近一次 /context 的總量起算，只加之後新增的估算 × k（v0.5.0）。
         // 沒有壓縮過時跟舊算法（F ＋ k × 全部估算）代數上相同；壓縮過時舊算法會把壓縮前的訊息全算進去
-        const C = calib ? calib.total + k * (estNow - calib.before) : fixed + k * estNow;
+        const Cest = calib ? calib.total + k * (estNow - calib.before) : fixed + k * estNow;
+        const su = await serverUsage(cid);
+        const C = su ? su.used : Cest;
+        const win = su ? su.max : winEst;
+        const lastCompactAll = su ? logServerCompaction(cid, trunk, su) : lastCompact;
 
         const B = fixed + CFG.RULES_R + CFG.HANDOFF_H + CFG.WORK_W;
         const nStar = C > B ? (CFG.K_WRITE * B) / (CFG.K_READ * (C - B)) : Infinity;
@@ -361,8 +409,8 @@
 
         state.last = { cid, t: Date.now(), C: Math.round(C), pct, win, fixed: Math.round(fixed), k: +k.toFixed(3), estNow: Math.round(estNow), msgs: trunk.length,
             calib: calib ? { total: calib.total, messages: calib.messages, idx: calib.idx, ago: trunk.length - 1 - calib.idx } : null,
-            compacted: kc.compacted, kSrc: calib ? kc.src : '', lastCompact,
-            source: calib ? '此對話串的 /context' : (g ? '其他對話串的校正' : '預設值'), B: Math.round(B), nStar, switchWorth, suggest: sug ? sug.reason : '' };
+            compacted: kc.compacted, kSrc: calib ? kc.src : '', lastCompact: lastCompactAll, server: !!su, Cest: Math.round(Cest),
+            source: su ? '伺服器實際用量（每輪讀）' : calib ? '此對話串的 /context' : (g ? '其他對話串的校正' : '預設值'), B: Math.round(B), nStar, switchWorth, suggest: sug ? sug.reason : '' };
         const ci = contInfo(trunk);
         state.last.autoN = autoCount(trunk);
         const lm = trunk[trunk.length - 1], lt = lm && Date.parse(lm.created_at || lm.updated_at || '');
@@ -386,7 +434,8 @@
             return;
         }
         if (!(await takeLock(cid)) || curCid() !== cid) return;
-        if (!autoFlow(cid, trunk, calib)) maybeAutoContext(cid, trunk, pct, calib);
+        // v0.12.0：讀得到伺服器實際用量就不用自動送 /context 校正
+        if (!autoFlow(cid, trunk, calib) && !(state.last && state.last.server)) maybeAutoContext(cid, trunk, pct, calib);
     }
 
     // ── 3. 提醒：70% 起每 +10% 一次；換串划算時標示 ──
@@ -705,7 +754,7 @@
         const fresh = calib && calib.idx > lastUserIdx(trunk);
         const stale = calib && L.pct - calib.total / calib.win >= CFG.AUTO_RECHECK_STEP; // v0.5.0：上次校正後漲超過一步
         // 離門檻近、這串還沒有任何校正（新串量起點）、或上次校正太舊 → 先代送 /context，輸出出現後一定補送〔自動〕訊息（mockup 9 區）
-        if ((near || !calib || stale) && !fresh && load('autoctx:' + cid, '') !== info.uuid) {
+        if ((near || !calib || stale) && !fresh && !L.server && load('autoctx:' + cid, '') !== info.uuid) {   // v0.12.0：有伺服器實際用量就不用先校正
             save('autoctx:' + cid, info.uuid);
             state.pendCont = { cid, t: Date.now(), info };
             sendContext('續做校正').then(ok => { if (!ok && state.pendCont) { state.pendCont = null; decide(cid, trunk, info, '（校正失敗，用估算）'); } });

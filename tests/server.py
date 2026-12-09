@@ -37,10 +37,12 @@ class H(http.server.BaseHTTPRequestHandler):
     def log_message(self,*a):pass
     def do_GET(self):
         p=self.path
-        if p.startswith('/mode/'):MODE['tree']=p[6:];MODE['custom']=None;self._s(b'ok','text/plain')
+        if p.startswith('/mode/'):MODE['tree']=p[6:];MODE['custom']=None;MODE['sess']=None;MODE['slist']=None;self._s(b'ok','text/plain')
         elif p.startswith('/chat/') and 'nosess=1' in p:self._s(PAGE.replace('.then(()=>fetch("/v1/code/sessions/cse_TEST?omit_bound_device=true"))','').encode(),'text/html')   # v0.10.5：改版後頁面不 GET 工作階段
         elif p.startswith('/chat/') and 'hdr=ren' in p:self._s((PAGE2+REN).encode(),'text/html')   # v0.10.7：點標題變成沒有 testid 的輸入框
         elif p.startswith('/chat/'):self._s((PAGE3 if 'hdr=banner' in p else PAGE2 if 'hdr=new' in p else PAGE).encode(),'text/html')
+        elif p.startswith('/v1/code/sessions?'):MODE['listq']=p;self._s((MODE.get('slist') or '{"data":[]}').encode(),'application/json')   # v0.12.0 用 tag 查工作階段
+        elif p.startswith('/v1/code/sessions/'):self._s((MODE.get('sess') or '{}').encode(),'application/json')   # v0.12.0 工作階段（伺服器實際用量）
         elif p.endswith('/usage'):self._s((MODE.get('usage') or '{}').encode(),'application/json')   # v0.7.0 額度冷卻：用量端點
         elif '/chat_conversations?' in p:self._s((MODE.get('list') or '[]').encode(),'application/json')   # v0.10.6 對話清單
         elif '/chat_conversations/' in p:self._s(json.dumps(tree(p)).encode(),'application/json')
@@ -49,6 +51,8 @@ class H(http.server.BaseHTTPRequestHandler):
         n=int(self.headers.get('content-length',0)); body=self.rfile.read(n).decode()
         if self.path=='/usage': MODE['usage']=body or None
         elif self.path=='/list': MODE['list']=body or None
+        elif self.path=='/sess': MODE['sess']=body or None
+        elif self.path=='/slist': MODE['slist']=body or None
         else: MODE['custom']=body or None
         self._s(b'ok','text/plain')
     def _s(self,b,ct):
