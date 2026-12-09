@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Claude 對話工具
 // @namespace    https://github.com/bgtsai/claude-chat-tools
-// @version      0.13.0
+// @version      0.14.0
 // @description  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）。合併自 claude-context-meter、claude-context-usage-grid、claude-chat-handover、cooldown-flipclock
 // @author       bgtsai
 // @match        https://claude.ai/*
@@ -19,7 +19,7 @@
 // 用量沿用舊前綴 ccm:（localStorage），舊設定不用搬；交接只用 sessionStorage，方格圖不存東西。
 (function () {
     'use strict';
-    const TOOLS_VERSION = '0.13.0';
+    const TOOLS_VERSION = '0.14.0';
     const TOOLS = {}; // 模組之間的介面：handover.run（交接模組）、meter（用量模組的 state 與設定）
     // v0.10.3：頁首（標題、⋯、Project 連結）集中在這裡找，兩個模組共用。
     // 2026-12-08 claude.ai 改版：沒有 [data-testid="session-title-split"] 了，頁首在 main 裡（外框有時是 toolbar「頁面工具」、有時是 banner）：
@@ -115,6 +115,7 @@
     TOOLS.meter = { state, opts: () => opts(), save: (k, v) => save(k, v), load: (k, d) => load(k, d),
         isWaiting: () => { const a = load('await:' + curCid(), 0); return a === 'manual' || a === 'suggest'; },
         isDark: () => isDark(),   // v0.13.0：交接鈕的淡藍底分深淺色
+        pill: (n, h, t) => pill(n, h, t), // v0.14.0：交接鈕跟用量標籤共用膠囊樣式
         // 手動交接：代送請求，記下「等〔交接就緒〕」；成功回 true
         // kind：manual＝使用者按交接鈕；suggest＝Claude 寫了〔建議交接〕、自動交接開著。兩者〔交接就緒〕後都接著開新串
         requestHandoff: async (kind) => {
@@ -863,6 +864,23 @@
     // 掛在 body、fixed 對齊標籤左下：放進框架那一排會被重繪清掉（03 第⑨節）。
     let panel = null;
     const isDark = () => { const bg = getComputedStyle(document.body).backgroundColor.match(/\d+/g) || [255, 255, 255]; return (0.299 * bg[0] + 0.587 * bg[1] + 0.114 * bg[2]) < 128; };
+    // v0.14.0：頁首兩顆按鈕照 claude.ai 右側 Artifact 分頁的膠囊（2026-12-10 從使用者兩份 SingleFile 存檔量墊底的 span）：
+    //   淺色＝白底＋1px 透明外框＋兩層淡陰影；深色＝跟頁面同色的底＋1px 12% 白外框、沒有陰影。
+    // v0.13.0 的「淡灰底、沒外框」在深色主題只比背景亮一點，看不出是按鈕（使用者 2026-12-10）。
+    // hover：Claude 自己沒有，我們把各主題靠來顯眼的那一樣加強一階（淺色陰影加深、深色外框 24%＋疊 4% 白）。
+    // 有狀態（tone）：外框換成狀態色 60%，底色不染——膠囊的底是辨識特徵；外框固定 1px，切換不跳動。
+    const PILL = {
+        light: { bg: '#fff', bgHov: '#fff', bd: 'transparent', bdHov: 'transparent',
+                 sh: '0 0 1px rgba(10,10,10,.28), 0 1px 3px rgba(10,10,10,.12)', shHov: '0 0 1px rgba(10,10,10,.40), 0 1px 4px rgba(10,10,10,.18)' },
+        dark: { bg: 'rgb(25,25,25)', bgHov: 'rgb(34,34,34)', bd: 'rgba(255,255,255,.12)', bdHov: 'rgba(255,255,255,.24)', sh: 'none', shHov: 'none' },
+    };
+    const TONE = { warn: ['#c98a00', '#e0a92a'], high: ['#c8372d', '#e5584d'], sug: ['#2f6fdb', '#5b8ff0'] }; // [淺色, 深色]
+    function pill(node, hov, tone) {
+        const dark = isDark(), P = PILL[dark ? 'dark' : 'light'], t = TONE[tone];
+        node.style.background = hov ? P.bgHov : P.bg;
+        node.style.border = '1px solid ' + (t ? 'color-mix(in srgb, ' + t[dark ? 1 : 0] + ' 60%, transparent)' : hov ? P.bdHov : P.bd);
+        node.style.boxShadow = hov ? P.shHov : P.sh;
+    }
     const man = n => (n / 1e4).toFixed(1).replace(/\.0$/, '') + ' 萬';
     function onEsc(e) { if (e.key === 'Escape' && panel) { e.preventDefault(); e.stopPropagation(); closePanel(); } }
     function onOutside(e) { if (panel && !panel.contains(e.target) && !(el && el.contains(e.target))) closePanel(); }
@@ -1131,7 +1149,8 @@
             sug: dark ? ['#1d2f4f', '#243a60', '#a9c6ff', '#5b8ff0'] : ['#e6eefc', '#d6e3fa', '#1e4fa6', '#2f6fdb'],
         }[level] || [];
         el.dataset.level = level;
-        el.style.background = el.dataset.hov ? C[1] : C[0]; el.style.color = C[2]; el.style.border = '0';
+        el.style.color = C[2];
+        pill(el, !!el.dataset.hov, level); // v0.14.0：底色改膠囊，C[0]／C[1] 不再用；狀態改外框色
         const d = el.querySelector('.ccm-dot'); if (d) d.style.background = C[3];
     }
 
@@ -1959,10 +1978,13 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
   function ensureButton() {
     const split = getSplit();
     if (!split || !CHAT_PATH_RE.test(location.pathname)) return;
-    if (split.querySelector('.cho-btn')) return;
     const tb = TOOLS.hdr().title;
     const more = TOOLS.hdr().more;
     if (!tb || !more) return;
+    // v0.14.0：已經掛上也要每次擺正位置。claude.ai 重畫頁首時會把 ⋯ 重新插到我們的按鈕後面，
+    // 實測出現「標題 → 交接 → ⋯ → 用量」（2026-12-10 使用者 Console）；舊版有了就 return，錯了就一直錯。
+    const had = split.querySelector('.cho-btn');
+    if (had) { placeBtn(had, more); return; }
     const b = tb.cloneNode(true);
     b.classList.add('cho-btn');
     b.removeAttribute('id');
@@ -1977,7 +1999,6 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
     b.style.whiteSpace = 'nowrap';
     // v0.13.0（mockup 3-A＋4-B，使用者定 2026-12-09）：沒有外框，平常就是淡灰底（Claude 頁首按鈕滑鼠移上去的樣子），移上去深一階；
     // 顏色取文字色混出來，深淺色主題都通用
-    b.style.border = '0';
     paintBtn(b);
     b.addEventListener('mouseenter', () => { b.dataset.hov = '1'; paintBtn(b); });
     b.addEventListener('mouseleave', () => { b.dataset.hov = ''; paintBtn(b); });
@@ -1995,8 +2016,13 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
     b.dataset.ready = '';
     // 用量標籤（browser-tools/claude-context-meter 的 .ccm-meter）也掛在 ⌄ 後面，順序固定為 ⌄ → 用量 → 交接；
     // 兩支腳本各自補插時才不會互換位置。
+    placeBtn(b, more);
+  }
+  // 順序固定 ⋯ → 用量 → 交接：用量標籤緊接在 ⋯ 後面時排在它後面，否則排在 ⋯ 後面（用量那邊自己會擺回 ⋯ 正後方）
+  function placeBtn(b, more) {
     const meter = more.nextElementSibling;
-    (meter && meter.classList.contains('ccm-meter') ? meter : more).after(b);
+    const anchor = meter && meter !== b && meter.classList.contains('ccm-meter') ? meter : more;
+    if (anchor.nextElementSibling !== b) anchor.after(b);
   }
 
   // 交接鈕的底色：平常淡灰、移上去深一階；建議交接／可以交接了＝淡藍底藍字（4-B）
@@ -2004,12 +2030,11 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
     const h = !!b.dataset.hov;
     if (b.dataset.ready) {
       const dark = !!(TOOLS.meter && TOOLS.meter.isDark && TOOLS.meter.isDark());
-      b.style.background = dark ? (h ? '#243a60' : '#1d2f4f') : (h ? '#d6e3fa' : '#e6eefc');
       b.style.color = dark ? '#a9c6ff' : '#1e4fa6';
     } else {
-      b.style.background = 'color-mix(in srgb, currentColor ' + (h ? 9 : 5) + '%, transparent)';
       b.style.color = '';
     }
+    if (TOOLS.meter && TOOLS.meter.pill) TOOLS.meter.pill(b, h, b.dataset.ready ? 'sug' : '');
   }
 
   let syncTimer = null;

@@ -1,4 +1,4 @@
-# v0.13.0：頁首用量標籤與交接鈕的樣子（mockup 2-A＋3-A＋4-B）。用法：python3 test_look.py ../ClaudeChatTools.user.js（先 python3 server.py &）
+# v0.14.0：頁首用量標籤與交接鈕＝Artifact 分頁的膠囊（深淺兩套）、狀態用外框色、順序固定 ⋯→用量→交接。用法：python3 test_look.py ../ClaudeChatTools.user.js（先 python3 server.py &）
 import json,os,sys,urllib.request
 from playwright.sync_api import sync_playwright
 SRC=open(sys.argv[1],encoding='utf-8').read()
@@ -13,22 +13,36 @@ SESS=lambda used:{"response_shape":{"external_metadata":{"context_usage":{"max_t
 res={}
 def chk(k,v,info=''): res[k]=res.get(k,True) and bool(v); print('  ','PASS' if v else 'FAIL',k,info)
 LOOK="""(()=>{const e=document.querySelector('#ccm-badge'),d=e&&e.querySelector('.ccm-dot'),s=getComputedStyle(e),b=document.querySelector('.cho-btn'),bs=b&&getComputedStyle(b);
-return {bw:s.borderTopWidth,bg:s.backgroundColor,dot:d?getComputedStyle(d).backgroundColor:'',txt:e.textContent,btn:b?b.textContent.trim():'',bbw:bs?bs.borderTopWidth:'',bbg:bs?bs.backgroundColor:''}})()"""
+return {bw:s.borderTopWidth,bc:s.borderTopColor,sh:s.boxShadow,bbc:bs?bs.borderTopColor:'',bsh:bs?bs.boxShadow:'',bg:s.backgroundColor,dot:d?getComputedStyle(d).backgroundColor:'',txt:e.textContent,btn:b?b.textContent.trim():'',bbw:bs?bs.borderTopWidth:'',bbg:bs?bs.backgroundColor:''}})()"""
+DARK="document.addEventListener('DOMContentLoaded',()=>{const st=document.createElement('style');st.textContent='body{background:rgb(25,25,25)!important;color:#eee}';document.head.append(st)})"
+ORDER="""(()=>{const m=document.querySelector('#ccm-badge');return [...m.parentElement.children].map(c=>c.id==='ccm-badge'?'用量':c.classList.contains('cho-btn')?'交接':/更多選項/.test(c.getAttribute('aria-label')||'')?'⋯':'').filter(Boolean).join('→')})()"""
+TR='rgba(0, 0, 0, 0)'
 with sync_playwright() as p:
   for name in (os.environ.get('ENGINES') or 'chromium firefox').split():
     print(name)
-    for used,lv,dot in [(300000,'一般','rgb(46, 158, 107)'),(580000,'黃燈','rgb(201, 138, 0)'),(700000,'紅燈','rgb(200, 55, 45)')]:
+    for theme in ('light','dark'):
+     D=theme=='dark';th='深色' if D else '淺色'
+     for used,lv,dot in [(300000,'一般',None),(580000,'黃燈',None),(700000,'紅燈',None)]:
         b=getattr(p,name).launch();pg=b.new_context().new_page()
         pg.goto(BASE+'/mode/x');post('/x',T(('human','做'),('assistant','好')));post('/sess',SESS(used))
+        if D: pg.add_init_script(DARK)
         pg.add_init_script(SRC);pg.goto(BASE+'/chat/'+CID+'?hdr=new');pg.wait_for_timeout(4500)
         L=pg.evaluate(LOOK)
-        chk(lv+'：標籤沒有外框、有底色、圓點顏色',L['bw']=='0px' and L['bg'] not in ('rgba(0, 0, 0, 0)','transparent') and L['dot']==dot,L)
         if lv=='一般':
-            chk('交接鈕寫「交接」、沒有外框、有淡灰底',L['btn']=='交接' and L['bbw']=='0px' and L['bbg'] not in ('rgba(0, 0, 0, 0)','transparent'),L)
-            bg0=L['bg'];pg.hover('#ccm-badge');pg.wait_for_timeout(300)
-            chk('移上去底色深一階',pg.evaluate(LOOK)['bg']!=bg0,[bg0,pg.evaluate(LOOK)['bg']])
+            if D: chk(th+'：標籤 1px 12% 白外框、底＝頁面色、沒陰影',L['bw']=='1px' and L['bg']=='rgb(25, 25, 25)' and L['sh']=='none' and L['bc'] in ('rgba(255, 255, 255, 0.12)',),L)
+            else: chk(th+'：標籤白底、透明外框、有陰影',L['bw']=='1px' and L['bg']=='rgb(255, 255, 255)' and L['bc']==TR and L['sh']!='none',L)
+            chk(th+'：交接鈕跟標籤同一套膠囊',L['btn']=='交接' and L['bbg']==L['bg'] and L['bbc']==L['bc'] and L['bsh']==L['sh'],L)
+            k='bc' if D else 'sh';v0=L[k];pg.hover('#ccm-badge');pg.wait_for_timeout(300)
+            v1=pg.evaluate(LOOK)[k];chk(th+'：移上去 '+('外框變亮' if D else '陰影加深'),v1!=v0,[v0,v1])
             pg.mouse.move(5,600);pg.wait_for_timeout(200)
-            pg.screenshot(path='/tmp/look_%s.png'%name,clip={'x':0,'y':0,'width':700,'height':60})
-        if lv=='黃燈': chk('黃燈：淡黃底',L['bg']=='rgb(253, 243, 220)',L['bg'])
+            chk(th+'：順序 ⋯→用量→交接',pg.evaluate(ORDER)=='⋯→用量→交接',pg.evaluate(ORDER))
+            # 模擬 claude.ai 重畫頁首把 ⋯ 排到交接鈕後面（2026-12-10 實測的錯位）
+            pg.evaluate("(()=>{const b=document.querySelector('.cho-btn'),m=[...b.parentElement.children].find(c=>/更多選項/.test(c.getAttribute('aria-label')||''));m.before(b)})()")
+            pg.wait_for_timeout(1500)
+            chk(th+'：被重排成 交接→⋯ 後自己擺回',pg.evaluate(ORDER)=='⋯→用量→交接',pg.evaluate(ORDER))
+            pg.screenshot(path='/tmp/look_%s_%s.png'%(name,theme),clip={'x':0,'y':0,'width':700,'height':60})
+        else:
+            chk(th+lv+'：外框染成狀態色、底色不染',L['bw']=='1px' and L['bc'] not in (TR,'rgba(255, 255, 255, 0.12)') and L['bg']==('rgb(25, 25, 25)' if D else 'rgb(255, 255, 255)'),L)
+            pg.screenshot(path='/tmp/look_%s_%s_%s.png'%(name,theme,lv),clip={'x':0,'y':0,'width':700,'height':60})
         b.close()
 print('全部通過' if all(res.values()) else '有失敗')
