@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Claude 對話工具
 // @namespace    https://github.com/bgtsai/claude-chat-tools
-// @version      0.10.8
+// @version      0.11.0
 // @description  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）。合併自 claude-context-meter、claude-context-usage-grid、claude-chat-handover、cooldown-flipclock
 // @author       bgtsai
 // @match        https://claude.ai/*
@@ -19,7 +19,7 @@
 // 用量沿用舊前綴 ccm:（localStorage），舊設定不用搬；交接只用 sessionStorage，方格圖不存東西。
 (function () {
     'use strict';
-    const TOOLS_VERSION = '0.10.8';
+    const TOOLS_VERSION = '0.11.0';
     const TOOLS = {}; // 模組之間的介面：handover.run（交接模組）、meter（用量模組的 state 與設定）
     // v0.10.3：頁首（標題、⋯、Project 連結）集中在這裡找，兩個模組共用。
     // 2026-12-08 claude.ai 改版：沒有 [data-testid="session-title-split"] 了，頁首在 main 裡（外框有時是 toolbar「頁面工具」、有時是 banner）：
@@ -66,8 +66,10 @@
         HANDOFF_H: 5000,              // H：交接內容
         WORK_W: 40000,                // W：新對話串要重讀的工作資料
         K_READ: 0.1, K_WRITE: 1.25,   // 快取讀取／寫入相對正常價的比例（01 第⑫條）
-        WARN_PCT: 0.70,               // 開始提醒的用量（黃）
-        HIGH_PCT: 0.80,               // 紅：再往上可能來不及歸檔＋交接就被自動壓縮（96.7 萬壓縮 − 歸檔交接約 15 萬，推測值，待實測）
+        // v0.11.0：claude.ai 的 Claude Code 雲端環境帶 CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=80，約 78 萬（80%）就自動壓縮，不是 96.7 萬
+        // （Route Rain_V9 串 2026-12-09 在環境變數裡查到）；截圖多的對話串 /context 可能少算，所以再往下留
+        WARN_PCT: 0.55,               // 開始提醒的用量（黃）
+        HIGH_PCT: 0.65,               // 紅的預設（實際紅燈照「停止門檻」）：78 萬壓縮 − 歸檔交接約 10～15 萬
         WARN_STEP: 0.10,              // 之後每增加多少再提醒一次
         AUTO_CTX: true,               // 自動送 /context 校正
         AUTO_FIRST_MIN_MSGS: 2,       // 沒有校正點時，至少幾則訊息才送
@@ -78,6 +80,8 @@
         CONT_MAX: 15,                 // 連續自動續做上限（可能在空轉）
         CONT_NEAR_PCT: 0.05,          // 加上下一批後離門檻不到這麼多 → 先送 /context 校正再判斷
         CTX_WAIT_MS: 30000,           // 代送 /context 後等輸出的上限；逾時照估算判斷並照送
+        GAP_RECHECK_MS: 30 * 60000,   // v0.11.0：上次實測之後有額度中斷再繼續、或兩則訊息間隔這麼久 → 下一輪結束就重新實測（使用者提議 2026-12-09：中斷恢復後工作階段可能重新載入，實測值會變）
+        COMPACT_LOG_MAX: 30,          // v0.11.0：壓縮紀錄（ccm:compactLog）最多留幾筆，用來定出真正的壓縮門檻
         AUTO_RECHECK_TOOLS: 40,       // 上次校正後工具呼叫累積這麼多次就再送 /context（v0.8.0：截圖、工具輸出估算漏算，估算漲不動時 10% 條件永遠不成立）
         TAG_ON_SEND: true,            // 送出訊息時在尾端附用量標記，讓 Claude 每輪讀得到（使用者定案，2026-11-12）
         REFRESH_THROTTLE_MS: 1500,
@@ -271,11 +275,14 @@
     // 之後新增訊息要乘的 k（v0.5.0）。壓縮會讓「訊息 ÷ 之前的估算」變得很小（2026-11-14 實測 0.28，平常約 1.8），
     // 拿它乘之後的成長會嚴重低估、70% 提醒變晚。偵測到壓縮就改用：壓縮後兩次校正的差 → 壓縮前的校正 → 其他對話串的校正 → 預設值
     // trusted：k 是量出來的（不是借來的），才可以存成其他對話串的參考
+    // 壓縮點：訊息量比上一次校正掉很多，或 k 從正常掉到偏低。壓縮後 k 會偏低好一陣子，「一直偏低」不算新的壓縮
+    function cutsOf(cals) {
+        const low = c => c.k < CFG.COMPACT_K_BELOW;
+        return cals.map((c, i) => i === 0 ? low(c) : (c.messages < cals[i - 1].messages * CFG.COMPACT_DROP || (low(c) && !low(cals[i - 1]))));
+    }
     function growthK(cals, g) {
         if (!cals.length) return { k: g && g.k ? g.k : CFG.DEFAULT_K, src: '', compacted: false, trusted: false };
-        // 壓縮點：訊息量比上一次校正掉很多，或 k 從正常掉到偏低。壓縮後 k 會偏低好一陣子，「一直偏低」不算新的壓縮
-        const low = c => c.k < CFG.COMPACT_K_BELOW;
-        const cut = cals.map((c, i) => i === 0 ? low(c) : (c.messages < cals[i - 1].messages * CFG.COMPACT_DROP || (low(c) && !low(cals[i - 1]))));
+        const cut = cutsOf(cals);
         const s = cut.lastIndexOf(true), n = cals.length - 1, last = cals[n];
         if (s < 0) return { k: last.k, src: '此串校正', compacted: false, trusted: true };
         if (n > s) {
@@ -287,6 +294,27 @@
         }
         if (g && g.k && g.k >= CFG.COMPACT_K_BELOW) return { k: g.k, src: '其他對話串的校正', compacted: true, trusted: false };
         return { k: CFG.DEFAULT_K, src: '預設值', compacted: true, trusted: false };
+    }
+
+    /**
+     * v0.11.0：記下這串每一次壓縮（壓縮前最後一次實測、之後到壓縮後第一次實測之間的工具呼叫次數、中間有沒有中斷），
+     * 存 ccm:compactLog（跨對話串累積，最多 COMPACT_LOG_MAX 筆），用來定出真正的壓縮門檻（96.7 萬是推測值）。回傳這串最近一次。
+     */
+    function logCompactions(cid, trunk, cals) {
+        const cut = cutsOf(cals);
+        let lastOne = null;
+        for (let s = 1; s < cals.length; s++) {
+            if (!cut[s]) continue;
+            const a = cals[s - 1], b = cals[s];
+            const tm = i => { const t = Date.parse((trunk[i] || {}).created_at || ''); return isFinite(t) ? t : 0; };
+            lastOne = { cid, idx: b.idx, before: a.total, beforeAt: tm(a.idx), after: b.total, afterAt: tm(b.idx), win: a.win,
+                tools: toolCallsBetween(trunk, a.idx, b.idx), gap: gapBetween(trunk, a.idx, b.idx) };
+        }
+        if (lastOne) {
+            const log = load('compactLog', []);
+            if (!log.some(e => e.cid === cid && e.idx === lastOne.idx)) { log.push(lastOne); save('compactLog', log.slice(-CFG.COMPACT_LOG_MAX)); }
+        }
+        return lastOne;
     }
 
     async function refresh() {
@@ -312,6 +340,7 @@
             acc += per[i];
         }
         const calib = cals.length ? cals[cals.length - 1] : null;
+        const lastCompact = logCompactions(cid, trunk, cals);
         const g = load('lastCalib', null);
         const kc = growthK(cals, g);
         // 借來的 k 不存：其他對話串只能拿到量出來的 k（沒有量過就不寫 k，讀的人用預設值）
@@ -332,7 +361,7 @@
 
         state.last = { cid, t: Date.now(), C: Math.round(C), pct, win, fixed: Math.round(fixed), k: +k.toFixed(3), estNow: Math.round(estNow), msgs: trunk.length,
             calib: calib ? { total: calib.total, messages: calib.messages, idx: calib.idx, ago: trunk.length - 1 - calib.idx } : null,
-            compacted: kc.compacted, kSrc: calib ? kc.src : '',
+            compacted: kc.compacted, kSrc: calib ? kc.src : '', lastCompact,
             source: calib ? '此對話串的 /context' : (g ? '其他對話串的校正' : '預設值'), B: Math.round(B), nStar, switchWorth, suggest: sug ? sug.reason : '' };
         const ci = contInfo(trunk);
         state.last.autoN = autoCount(trunk);
@@ -370,6 +399,26 @@
         state.flash = Date.now();
     }
 
+    /** a 之後、b 之前（不含）Claude 的工具呼叫次數（v0.11.0） */
+    function toolCallsBetween(trunk, a, b) {
+        let n = 0;
+        for (let i = Math.max(0, a + 1); i < Math.min(b, trunk.length); i++) {
+            const m = trunk[i];
+            if (m.sender && m.sender !== 'assistant') continue;
+            (m.content || []).forEach(x => { if (x && x.type === 'tool_use') n++; });
+        }
+        return n;
+    }
+    /** a 之後、b 之前有沒有「額度中斷再繼續」或「兩則訊息間隔 ≥ GAP_RECHECK_MS」（v0.11.0） */
+    function gapBetween(trunk, a, b) {
+        for (let i = Math.max(1, a + 1); i < Math.min(b, trunk.length); i++) {
+            const m = trunk[i];
+            if (m.sender === 'human' && textOf(m).trim().startsWith(AUTO_PREFIX + '額度已重置')) return true;
+            const t = Date.parse(m.created_at || ''), t0 = Date.parse(trunk[i - 1].created_at || '');
+            if (isFinite(t) && isFinite(t0) && t - t0 >= CFG.GAP_RECHECK_MS) return true;
+        }
+        return false;
+    }
     /** 第 idx 則之後 Claude 的工具呼叫次數（v0.8.0：估算漏算截圖、工具輸出，靠活動量定期校正） */
     function toolCallsSince(trunk, idx) {
         let n = 0;
@@ -388,7 +437,8 @@
         if (load('autoctx:' + cid, '') === lastU) return;
         const need = (!calib && nMsgs >= CFG.AUTO_FIRST_MIN_MSGS)
             || (calib && pct - calib.total / calib.win >= CFG.AUTO_RECHECK_STEP)
-            || (calib && toolCallsSince(trunk, calib.idx) >= CFG.AUTO_RECHECK_TOOLS);
+            || (calib && toolCallsSince(trunk, calib.idx) >= CFG.AUTO_RECHECK_TOOLS)
+            || (calib && gapBetween(trunk, calib.idx, trunk.length));
         if (!need) return;
         const ed = document.querySelector(SEL.input);
         if (!ed || ed.innerText.trim()) return; // 使用者有沒送出的字就不動，下一輪再說
@@ -550,9 +600,12 @@
     const SUG_RE = /^〔建議交接〕(.*)$/;
     const MEASURE_RE = /^〔量用量〕/;   // v0.5.0：Claude 要準確用量時寫這行，腳本送 /context 再補送〔自動〕已校正用量（Claude 要求）
     const AUTO_PREFIX = '〔自動〕';
-    const OPT_DEF = { thr: 0.80, onStop: 'handoff', autoHandoff: false, autoAllow: false, autoResend: true };
-    const opts = () => Object.assign({}, OPT_DEF, load('opt', {}));
+    const OPT_DEF = { thr: CFG.HIGH_PCT, onStop: 'handoff', autoHandoff: false, autoAllow: false, autoResend: true };
+    const THR_OPTS = [0.55, 0.60, 0.65, 0.70];   // v0.11.0：原本 70～85%，壓縮點其實約 80%（見 CFG.WARN_PCT 上面的註解）
+    // 舊版存的 75／80／85% 已經在壓縮點附近或之後：改用新的預設
+    const opts = () => { const o = Object.assign({}, OPT_DEF, load('opt', {})); if (!THR_OPTS.includes(o.thr)) o.thr = OPT_DEF.thr; return o; };
     const setOpt = (k, v) => { const o = load('opt', {}); o[k] = v; save('opt', o); render(); };
+    PAGE.__ccmOpts = opts; // 測試用
     const effOnStop = o => (o.thr >= 0.85 ? 'draft' : o.onStop); // 85% 時剩下的空間來不及歸檔
     const textOf = m => (m.content || []).filter(b => b.type === 'text').map(b => b.text || '').join('\n');
     const lastLine = t => { const a = t.trim().split('\n'); return a[a.length - 1].trim(); };
@@ -799,6 +852,11 @@
             const basis = row('', 'margin-top:8px;padding-top:8px;border-top:1px solid ' + line + ';color:' + dim);
             basis.append('校正：' + L.source + (L.calib ? '（' + L.calib.ago + ' 則訊息前）' : ''), document.createElement('br'),
                 '固定部分 F ' + man(L.fixed) + '・係數 k ' + L.k + (L.compacted ? '（壓縮過，k 用' + L.kSrc + '）' : '') + '・v' + VERSION);
+            if (L.lastCompact) {
+                const lc = L.lastCompact, hm = t => t ? new Date(t).toTimeString().slice(0, 5) : '?';
+                basis.append(document.createElement('br'), '上次壓縮：壓縮前最後實測 ' + man(lc.before) + '（' + hm(lc.beforeAt) + '），到壓縮後第一次實測之間 '
+                    + lc.tools + ' 次工具呼叫' + (lc.gap ? '，中間有中斷或久未動作' : ''));
+            }
             parts.push(basis);
         } else parts.push(row(state.err ? '⚠ ' + state.err : '還沒有資料', 'color:' + dim));
         if (L && state.err) parts.push(row('⚠ ' + state.err, 'margin-top:6px;color:' + (d ? '#ffd37a' : '#9a5b00')));
@@ -884,8 +942,8 @@
         // 自動續做
         const s1 = div('margin-top:12px;padding-top:12px;border-top:1px solid ' + line); s1.className = 'ccm-sec-cont';
         s1.append(head('自動續做', L.continuing ? '續做中・已自動 ' + (L.autoN || 0) + ' 次（上限 ' + CFG.CONT_MAX + '）' : '沒有在續做'));
-        s1.append(div('margin-top:10px', '停止門檻'), small('加上下一批的預估後超過就停；紅燈也照這條線'));
-        const t = div('margin-top:8px'); t.append(seg(d, [[0.70, '70%'], [0.75, '75%'], [0.80, '80%'], [0.85, '85%']], o.thr, v => setOpt('thr', v))); s1.append(t);
+        s1.append(div('margin-top:10px', '停止門檻'), small('加上下一批的預估後超過就停；紅燈也照這條線。約 80% 就會被自動壓縮，停下後還要留歸檔交接的空間'));
+        const t = div('margin-top:8px'); t.append(seg(d, THR_OPTS.map(v => [v, Math.round(v * 100) + '%']), o.thr, v => setOpt('thr', v))); s1.append(t);
         s1.append(div('margin-top:14px', '停下來時'), small('到門檻、連續自動 ' + CFG.CONT_MAX + ' 次都會停'));
         const hi = o.thr >= 0.85;
         const u = div('margin-top:8px'); u.append(seg(d, [['draft', '只記草稿'], ['archive', '先歸檔'], ['handoff', '歸檔交接']], effOnStop(o), v => setOpt('onStop', v), hi ? ['archive', 'handoff'] : null)); s1.append(u);
