@@ -14,6 +14,6 @@ with sync_playwright() as p:
     check('新頁首：⋯ → 用量 → 交接',order[:5]==['A','SPAN','標題 的更多選項','ccm-badge','cho'] or order[2:5]==['標題 的更多選項','ccm-badge','cho'],order)
     check('用量標籤看得到',pg.evaluate("(()=>{const e=document.querySelector('#ccm-badge');return !!e&&e.getClientRects().length>0&&/%/.test(e.textContent)})()"),pg.evaluate("(document.querySelector('#ccm-badge')||{}).textContent"))
     check('訊息底下的 toolbar 沒被掛',pg.evaluate("!document.querySelector('article #ccm-badge, article .cho-btn')"))
-    check('交接鈕文字',pg.evaluate("(document.querySelector('.cho-btn')||{}).textContent") in ('交接對話串','建議交接'),pg.evaluate("(document.querySelector('.cho-btn')||{}).textContent"))
+    check('交接鈕文字',pg.evaluate("(document.querySelector('.cho-btn')||{}).textContent") in ('交接','建議交接'),pg.evaluate("(document.querySelector('.cho-btn')||{}).textContent"))
     b.close()
 print('全部通過' if not fails else f'{fails} 項失敗')

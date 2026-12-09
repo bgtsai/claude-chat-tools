@@ -47,8 +47,8 @@ def run(bname, p):
     pos = page.evaluate('''()=>{const m=document.querySelector('[data-testid=session-title-split] button[aria-haspopup]').getBoundingClientRect();
       const c=document.querySelector('.cho-btn').getBoundingClientRect();return {gap:c.left-m.right,dy:Math.abs((c.top+c.bottom)/2-(m.top+m.bottom)/2),txt:document.querySelector('.cho-btn').textContent.trim()}}''')
     bd = page.eval_on_selector('.cho-btn', 'b=>{const s=getComputedStyle(b);return [s.borderTopWidth,s.borderTopStyle,s.backgroundColor]}')
-    check(f'{tag} 按鈕有外框與底色', bd[0] == '1px' and bd[1] == 'solid' and bd[2] not in ('rgba(0, 0, 0, 0)', 'transparent'), str(bd))
-    check(f'{tag} 按鈕位置', 0 <= pos['gap'] <= 12 and pos['dy'] <= 1 and pos['txt'] == '交接對話串', str(pos))
+    check(f'{tag} 按鈕沒有外框、平常就有淡灰底（v0.13.0 mockup 3-A）', bd[0] in ('0px',) and bd[2] not in ('rgba(0, 0, 0, 0)', 'transparent'), str(bd))
+    check(f'{tag} 按鈕位置', 0 <= pos['gap'] <= 12 and pos['dy'] <= 1 and pos['txt'] == '交接', str(pos))
     cur = page.eval_on_selector('.cho-btn', 'b=>[b,...b.querySelectorAll("*")].map(e=>getComputedStyle(e).cursor)')
     check(f'{tag} 按鈕與內層都是手指指標', cur and all(c == 'pointer' for c in cur), str(cur))
     # 2b) 有用量標籤（.ccm-meter）時順序固定 ⌄ → 用量 → 交接

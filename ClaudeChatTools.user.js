@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Claude 對話工具
 // @namespace    https://github.com/bgtsai/claude-chat-tools
-// @version      0.12.0
+// @version      0.13.0
 // @description  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）。合併自 claude-context-meter、claude-context-usage-grid、claude-chat-handover、cooldown-flipclock
 // @author       bgtsai
 // @match        https://claude.ai/*
@@ -19,7 +19,7 @@
 // 用量沿用舊前綴 ccm:（localStorage），舊設定不用搬；交接只用 sessionStorage，方格圖不存東西。
 (function () {
     'use strict';
-    const TOOLS_VERSION = '0.12.0';
+    const TOOLS_VERSION = '0.13.0';
     const TOOLS = {}; // 模組之間的介面：handover.run（交接模組）、meter（用量模組的 state 與設定）
     // v0.10.3：頁首（標題、⋯、Project 連結）集中在這裡找，兩個模組共用。
     // 2026-12-08 claude.ai 改版：沒有 [data-testid="session-title-split"] 了，頁首在 main 裡（外框有時是 toolbar「頁面工具」、有時是 banner）：
@@ -114,6 +114,7 @@
     const curCid = () => (location.pathname.match(CHAT_RE) || [])[1] || '';
     TOOLS.meter = { state, opts: () => opts(), save: (k, v) => save(k, v), load: (k, d) => load(k, d),
         isWaiting: () => { const a = load('await:' + curCid(), 0); return a === 'manual' || a === 'suggest'; },
+        isDark: () => isDark(),   // v0.13.0：交接鈕的淡藍底分深淺色
         // 手動交接：代送請求，記下「等〔交接就緒〕」；成功回 true
         // kind：manual＝使用者按交接鈕；suggest＝Claude 寫了〔建議交接〕、自動交接開著。兩者〔交接就緒〕後都接著開新串
         requestHandoff: async (kind) => {
@@ -821,12 +822,19 @@
             el.id = 'ccm-badge';
             el.className = 'ccm-meter';
             el.setAttribute('role', 'button');
+            // v0.13.0（mockup 2-A＋4-B）：狀態圓點＋文字；平常就是淡灰底（Claude 頁首按鈕滑鼠移上去的樣子），移上去再深一階
+            const dot = document.createElement('span'); dot.className = 'ccm-dot';
+            dot.style.cssText = 'width:8px;height:8px;border-radius:50%;flex:0 0 auto';
+            const txt = document.createElement('span'); txt.className = 'ccm-txt';
+            el.append(dot, txt);
+            el.addEventListener('mouseenter', () => { el.dataset.hov = '1'; paint(el.dataset.level || 'normal'); });
+            el.addEventListener('mouseleave', () => { el.dataset.hov = ''; paint(el.dataset.level || 'normal'); });
             el.addEventListener('click', e => { e.stopPropagation(); togglePanel(); });
         }
         if (more.nextElementSibling !== el) {
             const h = Math.round(more.getBoundingClientRect().height) || 28;
             el.style.cssText = 'display:inline-flex;align-items:center;flex:0 0 auto;white-space:nowrap;box-sizing:border-box;'
-                + 'height:' + h + 'px;margin-left:8px;padding:0 10px;border-radius:8px;font-size:14px;line-height:20px;cursor:pointer';
+                + 'height:' + h + 'px;margin-left:8px;padding:0 10px;gap:6px;border-radius:8px;border:0;font-size:14px;line-height:20px;cursor:pointer;transition:background-color 120ms ease';
             more.after(el);
         }
         return true;
@@ -838,15 +846,15 @@
         const L = state.last;
         // v0.9.0：已交接的舊串（標題開頭 (old)）只是翻資料，百分比沒有意義：只寫「已交接」、淡色、沒有燈帶（使用者定，2026-12-02）
         if (isOldTitle()) {
-            el.style.display = 'inline-flex'; el.textContent = '已交接'; el.title = '標題開頭是 (old)：腳本在這串不會自動做任何事';
+            el.style.display = 'inline-flex'; setTxt('已交接'); el.title = '標題開頭是 (old)：腳本在這串不會自動做任何事';
             paint('old'); renderStrip(null); renderPanel(); return;
         }
         el.style.display = L || state.err ? 'inline-flex' : 'none';
-        if (!L) { el.textContent = '—'; el.title = state.err || ''; paint('normal'); renderStrip(null); renderPanel(); return; }
+        if (!L) { setTxt('—'); el.title = state.err || ''; paint('normal'); renderStrip(null); renderPanel(); return; }
         // 暫停時一定要看得出來，不然會忘記關過、以為腳本壞了（使用者定）；超過 14 天的舊對話也註明為什麼不自動
-        el.textContent = Math.round(L.pct * 100) + '%' + (L.switchWorth ? '・建議換串' : '') + (isPaused() ? '・自動暫停' : gate() === 'stale' ? '・不自動（超過 ' + CFG.STALE_DAYS + ' 天）' : '');
+        setTxt(Math.round(L.pct * 100) + '%' + (L.switchWorth ? '・建議換串' : '') + (isPaused() ? '・自動暫停' : gate() === 'stale' ? '・不自動（超過 ' + CFG.STALE_DAYS + ' 天）' : ''));
         el.title = '點一下看詳細資料';
-        paint(L.pct >= opts().thr ? 'high' : (L.pct >= CFG.WARN_PCT || L.switchWorth) ? 'warn' : 'normal');
+        paint(L.pct >= opts().thr ? 'high' : L.pct >= CFG.WARN_PCT ? 'warn' : L.switchWorth ? 'sug' : 'normal');
         renderStrip(L.pct >= opts().thr ? 'red' : L.pct >= CFG.WARN_PCT ? 'yellow' : L.switchWorth ? 'blue' : null);
         renderPanel();
     }
@@ -1110,17 +1118,21 @@
         } else b.style.cssText = lay + 'display:none';
         strip.style.opacity = '1';
     }
+    function setTxt(t) { const x = el.querySelector('.ccm-txt'); if (x) { if (x.textContent !== t) x.textContent = t; } else el.textContent = t; }
+    // v0.13.0（mockup 2-A＋4-B）：[底色, 移上去的底色, 字色, 圓點色]；一般＝淡灰底，有狀態＝淡淡的狀態底色
     function paint(level) {
         // 依頁面底色判斷深淺（常駐介面跟網站一致：03 第①節）
-        const bg = getComputedStyle(document.body).backgroundColor.match(/\d+/g) || [255, 255, 255];
-        const dark = (0.299 * bg[0] + 0.587 * bg[1] + 0.114 * bg[2]) < 128;
+        const dark = isDark();
         const C = {
-            normal: dark ? ['#3a3a3a', '#e8e8e8', 'rgba(255,255,255,.16)'] : ['#f4f4f2', '#3d3d3a', 'rgba(0,0,0,.10)'],
-            old: dark ? ['#3a3a3a', '#a6a6a6', 'rgba(255,255,255,.16)'] : ['#f4f4f2', '#767676', 'rgba(0,0,0,.10)'], // 已交接：字淡一階（面板依據層同色）
-            warn: dark ? ['#4a3a12', '#ffd37a', 'rgba(255,200,80,.45)'] : ['#fff3d6', '#7a4f00', 'rgba(200,140,0,.45)'],
-            high: dark ? ['#4a1d1d', '#ffb3b3', 'rgba(255,120,120,.5)'] : ['#fde8e8', '#9b1c1c', 'rgba(200,40,40,.45)'],
-        }[level];
-        el.style.background = C[0]; el.style.color = C[1]; el.style.border = '1px solid ' + C[2];
+            normal: dark ? ['rgba(255,255,255,.08)', 'rgba(255,255,255,.14)', '#e8e8e8', '#4cc38a'] : ['rgba(0,0,0,.05)', 'rgba(0,0,0,.09)', '#3d3d3a', '#2e9e6b'],
+            old: dark ? ['rgba(255,255,255,.06)', 'rgba(255,255,255,.12)', '#a6a6a6', '#8a8a86'] : ['rgba(0,0,0,.04)', 'rgba(0,0,0,.08)', '#767676', '#a3a29d'], // 已交接：字淡一階
+            warn: dark ? ['#4a3a12', '#5a4716', '#ffd37a', '#e0a92a'] : ['#fdf3dc', '#f8e8c2', '#7a4f00', '#c98a00'],
+            high: dark ? ['#4a1d1d', '#5a2424', '#ffb3b3', '#e5584d'] : ['#fde8e6', '#f9d6d2', '#9b1c1c', '#c8372d'],
+            sug: dark ? ['#1d2f4f', '#243a60', '#a9c6ff', '#5b8ff0'] : ['#e6eefc', '#d6e3fa', '#1e4fa6', '#2f6fdb'],
+        }[level] || [];
+        el.dataset.level = level;
+        el.style.background = el.dataset.hov ? C[1] : C[0]; el.style.color = C[2]; el.style.border = '0';
+        const d = el.querySelector('.ccm-dot'); if (d) d.style.background = C[3];
     }
 
     // 換頁（單頁應用）時重新整理顯示
@@ -1958,14 +1970,17 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
     b.title = '把剪貼簿的交接文字開成同一個 Project 的新對話串';
     // 標題按鈕最內層放名稱文字的 span，換成按鈕文字
     const spans = [...b.querySelectorAll('span')].filter((s) => !s.children.length && s.textContent.trim());
-    if (spans.length) spans[spans.length - 1].textContent = '交接對話串';
-    else b.textContent = '交接對話串';
+    if (spans.length) spans[spans.length - 1].textContent = '交接';
+    else b.textContent = '交接';
     b.style.marginLeft = '8px';
     b.style.flex = '0 0 auto';
     b.style.whiteSpace = 'nowrap';
-    // 一開始就看得出是按鈕（使用者要求）：外框＋淡底色，顏色取文字色混出來，深淺色主題都通用
-    b.style.border = '1px solid color-mix(in srgb, currentColor 35%, transparent)';
-    b.style.background = 'color-mix(in srgb, currentColor 6%, transparent)';
+    // v0.13.0（mockup 3-A＋4-B，使用者定 2026-12-09）：沒有外框，平常就是淡灰底（Claude 頁首按鈕滑鼠移上去的樣子），移上去深一階；
+    // 顏色取文字色混出來，深淺色主題都通用
+    b.style.border = '0';
+    paintBtn(b);
+    b.addEventListener('mouseenter', () => { b.dataset.hov = '1'; paintBtn(b); });
+    b.addEventListener('mouseleave', () => { b.dataset.hov = ''; paintBtn(b); });
     b.style.borderRadius = '8px';
     b.style.padding = '0 10px';
     b.style.boxSizing = 'border-box';
@@ -1982,6 +1997,19 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
     // 兩支腳本各自補插時才不會互換位置。
     const meter = more.nextElementSibling;
     (meter && meter.classList.contains('ccm-meter') ? meter : more).after(b);
+  }
+
+  // 交接鈕的底色：平常淡灰、移上去深一階；建議交接／可以交接了＝淡藍底藍字（4-B）
+  function paintBtn(b) {
+    const h = !!b.dataset.hov;
+    if (b.dataset.ready) {
+      const dark = !!(TOOLS.meter && TOOLS.meter.isDark && TOOLS.meter.isDark());
+      b.style.background = dark ? (h ? '#243a60' : '#1d2f4f') : (h ? '#d6e3fa' : '#e6eefc');
+      b.style.color = dark ? '#a9c6ff' : '#1e4fa6';
+    } else {
+      b.style.background = 'color-mix(in srgb, currentColor ' + (h ? 9 : 5) + '%, transparent)';
+      b.style.color = '';
+    }
   }
 
   let syncTimer = null;
@@ -2004,15 +2032,14 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
     const M = TOOLS.meter, ready = !!(M && M.state.handoffText);
     const waiting = !!(M && M.isWaiting());
     const sug = !!(M && M.state.last && M.state.last.switchWorth); // Claude 寫了〔建議交接〕（v0.4.0）
-    const label = running ? '交接中…' : ready ? '可以交接了' : waiting ? '交接準備中…' : sug ? '建議交接' : '交接對話串';
+    const label = running ? '交接中…' : ready ? '可以交接了' : waiting ? '交接準備中…' : sug ? '建議交接' : '交接';
     const spans = [...b.querySelectorAll('span')].filter((x) => !x.children.length && x.textContent.trim());
     const tgt = spans.length ? spans[spans.length - 1] : b;
     if (tgt.textContent !== label) tgt.textContent = label;
     const want = (ready || (sug && !waiting)) && !running ? '1' : '';
     if ((b.dataset.ready || '') !== want) {
       b.dataset.ready = want;
-      if (want) { b.style.background = '#2c84db'; b.style.color = '#ffffff'; b.style.border = '1px solid #2c84db'; }
-      else { b.style.background = 'color-mix(in srgb, currentColor 6%, transparent)'; b.style.color = ''; b.style.border = '1px solid color-mix(in srgb, currentColor 35%, transparent)'; }
+      paintBtn(b);
     }
   }
   setInterval(refreshLabel, 500);
