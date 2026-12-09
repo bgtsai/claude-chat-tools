@@ -31,6 +31,8 @@ with sync_playwright() as p:
         if lv=='一般':
             if D: chk(th+'：標籤 1px 12% 白外框、底＝頁面色、沒陰影',L['bw']=='1px' and L['bg']=='rgb(25, 25, 25)' and L['sh']=='none' and L['bc'] in ('rgba(255, 255, 255, 0.12)',),L)
             else: chk(th+'：標籤白底、透明外框、有陰影',L['bw']=='1px' and L['bg']=='rgb(255, 255, 255)' and L['bc']==TR and L['sh']!='none',L)
+            A=pg.evaluate("(()=>{const b=document.querySelector('.cho-btn');return {a:[...b.attributes].map(x=>x.name).filter(n=>!['type','class','aria-label','title','style','data-ready','data-hov'].includes(n)),k:b.children.length,col:getComputedStyle(b).color,hc:getComputedStyle(b.parentElement).color}})()")
+            chk(th+'：交接鈕是自己新建的（沒帶標題按鈕的屬性與內層）、字色跟頁首',not A['a'] and A['k']==0 and A['col']==A['hc'],A)
             chk(th+'：交接鈕跟標籤同一套膠囊',L['btn']=='交接' and L['bbg']==L['bg'] and L['bbc']==L['bc'] and L['bsh']==L['sh'],L)
             k='bc' if D else 'sh';v0=L[k];pg.hover('#ccm-badge');pg.wait_for_timeout(300)
             v1=pg.evaluate(LOOK)[k];chk(th+'：移上去 '+('外框變亮' if D else '陰影加深'),v1!=v0,[v0,v1])

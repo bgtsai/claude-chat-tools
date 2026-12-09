@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Claude 對話工具
 // @namespace    https://github.com/bgtsai/claude-chat-tools
-// @version      0.14.0
+// @version      0.14.1
 // @description  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）。合併自 claude-context-meter、claude-context-usage-grid、claude-chat-handover、cooldown-flipclock
 // @author       bgtsai
 // @match        https://claude.ai/*
@@ -19,7 +19,7 @@
 // 用量沿用舊前綴 ccm:（localStorage），舊設定不用搬；交接只用 sessionStorage，方格圖不存東西。
 (function () {
     'use strict';
-    const TOOLS_VERSION = '0.14.0';
+    const TOOLS_VERSION = '0.14.1';
     const TOOLS = {}; // 模組之間的介面：handover.run（交接模組）、meter（用量模組的 state 與設定）
     // v0.10.3：頁首（標題、⋯、Project 連結）集中在這裡找，兩個模組共用。
     // 2026-12-08 claude.ai 改版：沒有 [data-testid="session-title-split"] 了，頁首在 main 裡（外框有時是 toolbar「頁面工具」、有時是 banner）：
@@ -1985,15 +1985,16 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
     // 實測出現「標題 → 交接 → ⋯ → 用量」（2026-12-10 使用者 Console）；舊版有了就 return，錯了就一直錯。
     const had = split.querySelector('.cho-btn');
     if (had) { placeBtn(had, more); return; }
-    const b = tb.cloneNode(true);
-    b.classList.add('cho-btn');
-    b.removeAttribute('id');
+    // v0.14.1：自己新建，不再 cloneNode 標題按鈕。複製會連標題按鈕身上的屬性與內層結構一起帶過來，
+    // 滑鼠移上去時 claude.ai 會另外跳出「重新命名」的提示框（使用者 2026-12-10）。v0.14.0 起外觀全部自己設，複製已沒有好處。
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'cho-btn';
     b.setAttribute('aria-label', '交接對話串');
     b.title = '把剪貼簿的交接文字開成同一個 Project 的新對話串';
-    // 標題按鈕最內層放名稱文字的 span，換成按鈕文字
-    const spans = [...b.querySelectorAll('span')].filter((s) => !s.children.length && s.textContent.trim());
-    if (spans.length) spans[spans.length - 1].textContent = '交接';
-    else b.textContent = '交接';
+    b.textContent = '交接';
+    // 字級、行高照頁首既有元件（03 第⑮節：14px／行高 20）；字型與字色跟頁首走
+    b.style.fontSize = '14px'; b.style.lineHeight = '20px'; b.style.fontFamily = 'inherit'; b.style.color = 'inherit';
     b.style.marginLeft = '8px';
     b.style.flex = '0 0 auto';
     b.style.whiteSpace = 'nowrap';
@@ -2009,9 +2010,7 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
     b.style.alignItems = 'center'; // 固定高度後文字要垂直置中
     const mh = more.getBoundingClientRect().height;
     if (mh) b.style.height = Math.round(mh) + 'px'; // 跟 ⌄ 同高
-    // 複製來源是可改名的標題按鈕，本身與內層 span 都帶 cursor:text（I 字形，2026-11-12 實測 computed style）。
-    // 按鈕要顯示手指指標，內層 span 也要一起蓋掉，否則移到字上又變回 I 字形。
-    for (const el of [b, ...b.querySelectorAll('*')]) el.style.cursor = 'pointer';
+    b.style.cursor = 'pointer';
     b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); onHandoverClick(); }, true);
     b.dataset.ready = '';
     // 用量標籤（browser-tools/claude-context-meter 的 .ccm-meter）也掛在 ⌄ 後面，順序固定為 ⌄ → 用量 → 交接；
@@ -2032,7 +2031,7 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
       const dark = !!(TOOLS.meter && TOOLS.meter.isDark && TOOLS.meter.isDark());
       b.style.color = dark ? '#a9c6ff' : '#1e4fa6';
     } else {
-      b.style.color = '';
+      b.style.color = 'inherit';
     }
     if (TOOLS.meter && TOOLS.meter.pill) TOOLS.meter.pill(b, h, b.dataset.ready ? 'sug' : '');
   }
