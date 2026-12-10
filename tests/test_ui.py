@@ -16,7 +16,7 @@ with sync_playwright() as p:
         b,pg=page(p,name,mode); k=pg.evaluate(kind)
         col=pg.evaluate("(()=>{const f=document.querySelector('.ccm-strip>div');return f?getComputedStyle(f).backgroundColor:''})()")
         check(f'燈帶 {mode} → {want}',k==want,f'{k} {col}')
-        if mode!='calib': check(f'{mode} 同時建議換串（驗優先序）','建議換串' in pg.inner_text('.ccm-meter'),pg.inner_text('.ccm-meter'))
+        if mode!='calib': check(f'{mode} 同時建議換串（驗優先序）','建議換串' in pg.get_attribute('.ccm-meter','title'),pg.get_attribute('.ccm-meter','title'))
         if mode=='r': pg.screenshot(path=f'/tmp/ccm_ui_{name}_red.png')
         if mode!='calib': b.close(); continue
         pg.click('.ccm-meter'); pg.wait_for_timeout(200)

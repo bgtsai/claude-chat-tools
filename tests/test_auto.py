@@ -56,12 +56,12 @@ with sync_playwright() as p:
     b,pg=page(p,name,base(('assistant',rdy(len(op)))))
     chk('沒有等交接紀錄、開關關著也自動開新串（v0.10.1）',pg.evaluate("!!document.querySelector('.cho-toast')&&document.querySelector('.cho-toast').innerText.includes('自動交接沒有執行')"));b.close()
     b,pg=page(p,name,base(('assistant',rdy(len(op)))),pre="localStorage.setItem('ccm:paused','true')")
-    chk('暫停時〔交接就緒〕不動作、只亮可以交接了',not pg.evaluate("!!document.querySelector('.cho-toast')") and pg.evaluate("document.querySelector('.cho-btn').textContent.trim()")=='可以交接了');b.close()
+    chk('暫停時〔交接就緒〕不動作、只亮可以交接了',not pg.evaluate("!!document.querySelector('.cho-toast')") and pg.evaluate("document.querySelector('.cho-btn').textContent.trim()")=='可交接');b.close()
     # 手動交接：await=manual 時，自動交接開關關著也接著開新串；等待中按鈕顯示「交接準備中…」
     b,pg=page(p,name,base(('assistant',rdy(len(op)))),pre="localStorage.setItem('ccm:await:%s','\"manual\"')"%CID)
     chk('手動交接請求後自動接續',pg.evaluate("!!document.querySelector('.cho-toast')&&document.querySelector('.cho-toast').innerText.includes('自動交接沒有執行')"));b.close()
     b,pg=page(p,name,base(('assistant','做中')),pre="localStorage.setItem('ccm:await:%s','\"manual\"')"%CID)
-    chk('等待中按鈕文字',pg.evaluate("document.querySelector('.cho-btn').textContent.trim()")=='交接準備中…',pg.evaluate("document.querySelector('.cho-btn').textContent.trim()"));b.close()
+    chk('等待中按鈕文字',pg.evaluate("document.querySelector('.cho-btn').textContent.trim()")=='準備中…',pg.evaluate("document.querySelector('.cho-btn').textContent.trim()"));b.close()
     # 自動允許
     KB="document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.ctrlKey&&document.activeElement&&document.activeElement.onclick)document.activeElement.onclick()});"   # v0.6.0：真實授權卡只認快捷鍵，夾具照樣：快捷鍵觸發焦點所在的按鈕
     box="document.addEventListener('DOMContentLoaded',()=>{const d=document.createElement('div');d.innerHTML='<p>Claude 要讀取 bgtsai/x</p><button onclick=\"window.__c=(window.__c||[]).concat(1)\">允許一次</button><button onclick=\"window.__c=(window.__c||[]).concat(2)\">一律允許</button><button>拒絕</button>';document.body.append(d);const e=document.createElement('div');e.innerHTML='<button onclick=\"window.__c=(window.__c||[]).concat(9)\">Allow</button>';document.body.append(e)})"
@@ -116,12 +116,12 @@ with sync_playwright() as p:
     b,pg=page(p,name,hi(('assistant','好')))
     chk('沒有〔建議交接〕不亮藍燈',pg.evaluate("!document.querySelector('.ccm-strip')||!document.querySelector('.ccm-strip').dataset.kind") and '建議換串' not in pg.inner_text('#ccm-badge'),pg.inner_text('#ccm-badge'));b.close()
     b,pg=page(p,name,hi(('assistant',SUG)))
-    chk('開關關：只亮按鈕不代送',sent(pg)==[] and pg.evaluate(btn)=='建議交接' and '建議換串' in pg.inner_text('#ccm-badge') and pg.evaluate("document.querySelector('.ccm-strip').dataset.kind")=='blue',[sent(pg),pg.evaluate(btn)]);b.close()
+    chk('開關關：只亮按鈕不代送',sent(pg)==[] and pg.evaluate(btn)=='建議交接' and '建議換串' in pg.get_attribute('#ccm-badge','title') and pg.evaluate("document.querySelector('.ccm-strip').dataset.kind")=='blue',[sent(pg),pg.evaluate(btn)]);b.close()
     b,pg=page(p,name,hi(('assistant',SUG)),opt={'autoHandoff':True})
     s=sent(pg);poke(pg);s2=sent(pg)
-    chk('開關開：代送交接請求、只送一次',len(s)==1 and s[0].startswith('〔自動〕請歸檔、準備交接內容') and s2==s and pg.evaluate("[localStorage.getItem('ccm:await:%s'),localStorage.getItem('ccm:ahn')]"%CID)==['"suggest"','1'] and pg.evaluate(btn)=='交接準備中…',[s2,pg.evaluate(btn)]);b.close()
+    chk('開關開：代送交接請求、只送一次',len(s)==1 and s[0].startswith('〔自動〕請歸檔、準備交接內容') and s2==s and pg.evaluate("[localStorage.getItem('ccm:await:%s'),localStorage.getItem('ccm:ahn')]"%CID)==['"suggest"','1'] and pg.evaluate(btn)=='準備中…',[s2,pg.evaluate(btn)]);b.close()
     b,pg=page(p,name,hi(('assistant',SUG),('human','/context'),('assistant',CTX('510k','360k'))),opt={'autoHandoff':True})
-    chk('/context 輸出蓋不掉建議、但不會晚一則才觸發',sent(pg)==[] and '建議換串' in pg.inner_text('#ccm-badge'),sent(pg));b.close()
+    chk('/context 輸出蓋不掉建議、但不會晚一則才觸發',sent(pg)==[] and '建議換串' in pg.get_attribute('#ccm-badge','title'),sent(pg));b.close()
     b,pg=page(p,name,hi(('assistant',SUG)),opt={'autoHandoff':True},pre="localStorage.setItem('ccm:ahn','5')")
     chk('拿掉自動交接上限：已 5 次仍代送',len(sent(pg))==1 and sent(pg)[0].startswith('〔自動〕請歸檔、準備交接內容'),sent(pg));b.close()
     # v0.8.0：估算漲不動（截圖、工具輸出漏算）時，靠工具呼叫次數定期校正

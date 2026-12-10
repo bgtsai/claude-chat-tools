@@ -34,7 +34,7 @@ with sync_playwright() as p:
     # 1 暫停：不續做；恢復後堆著的照做（當作網頁一直開著）
     pg,c=open_(b,tree(),"localStorage.setItem('ccm:paused','true')")
     chk('暫停時不送',sent(pg)==[],sent(pg))
-    chk('標籤顯示自動暫停','自動暫停' in pg.inner_text('#ccm-badge'),pg.inner_text('#ccm-badge'))
+    chk('標籤提示寫自動暫停（v0.15.1 補充字移到提示）','暫停' in pg.get_attribute('#ccm-badge','title'),pg.get_attribute('#ccm-badge','title'))
     pg.evaluate('window.__ccmPause(false)');pg.wait_for_timeout(3500)
     s=sent(pg);chk('恢復後照做',len(s)==1 and s[0].startswith('〔自動〕繼續'),s);c.close()
     # 2 暫停時待補送不補送
@@ -55,7 +55,7 @@ with sync_playwright() as p:
     s=sent(pg);chk('改回原名就恢復',len(s)==2 and s[1].startswith('〔自動〕繼續'),s);c.close()
     # 4 超過 14 天不自動；10 天照常
     pg,c=open_(b,tree(age=20));chk('20 天前不送',sent(pg)==[],sent(pg))
-    chk('標籤註明超過 14 天','不自動（超過 14 天）' in pg.inner_text('#ccm-badge'),pg.inner_text('#ccm-badge'));c.close()
+    chk('標籤註明超過 14 天','不自動（超過 14 天）' in pg.get_attribute('#ccm-badge','title'),pg.get_attribute('#ccm-badge','title'));c.close()
     pg,c=open_(b,tree(age=10));s=sent(pg);chk('10 天前照送',len(s)==1,s);c.close()
     # 5 同一串兩個分頁：只有一邊送
     ctx=b.new_context();put(tree())
@@ -70,9 +70,9 @@ with sync_playwright() as p:
     chk('選單顯示暫停中',pa.evaluate('window.__menu[window.__menu.length-1][0]')=='恢復自動觸發（目前暫停中）',pa.evaluate('window.__menu.map(x=>x[0])'))
     pa.evaluate('window.__menu[window.__menu.length-1][1]()');pa.wait_for_timeout(800)
     chk('選單切換',pa.evaluate("localStorage.getItem('ccm:paused')")=='false' and pa.evaluate('window.__menu[window.__menu.length-1][0]')=='暫停自動觸發')
-    chk('另一個分頁同步（恢復）',pb.evaluate('window.__menu[window.__menu.length-1][0]')=='暫停自動觸發' and '自動暫停' not in pb.inner_text('#ccm-badge'),pb.evaluate('window.__menu.map(x=>x[0])'))
+    chk('另一個分頁同步（恢復）',pb.evaluate('window.__menu[window.__menu.length-1][0]')=='暫停自動觸發' and '暫停' not in pb.get_attribute('#ccm-badge','title'),pb.evaluate('window.__menu.map(x=>x[0])'))
     pa.evaluate('window.__menu[window.__menu.length-1][1]()');pa.wait_for_timeout(800)
-    chk('另一個分頁同步',pb.evaluate('window.__menu[window.__menu.length-1][0]')=='恢復自動觸發（目前暫停中）' and '自動暫停' in pb.inner_text('#ccm-badge'),pb.evaluate('window.__menu.map(x=>x[0])'));ctx.close()
+    chk('另一個分頁同步',pb.evaluate('window.__menu[window.__menu.length-1][0]')=='恢復自動觸發（目前暫停中）' and '暫停' in pb.get_attribute('#ccm-badge','title'),pb.evaluate('window.__menu.map(x=>x[0])'));ctx.close()
     b.close()
 bad=[k for k,v in res.items() if not v]
 print('ALL PASS' if not bad else 'FAILED: '+', '.join(bad))

@@ -18,7 +18,7 @@ with sync_playwright() as p:
     ok1=L and L['calib'] and L['calib']['total']==404400 and abs(L['fixed']-134900)<1 and abs(L['k']-269500/(15002.29+34.71))<0.01   # v0.4.0：m2 尾端多了〔建議交接〕那一行（server.py 的 sug）
     ok2=L and 404400 < L['C'] < 404400+19*3000      # 只加上之後的部分，不含分支外的 99999 字
     import re as _re
-    ok3=bool(a['badge'] and _re.fullmatch(r'4\d%(・建議換串)?',a['badge']))   # 只顯示百分比
+    ok3=bool(a['badge'] and _re.fullmatch(r'4\d%',a['badge']))   # 只顯示百分比
     ok8=a['pos']==[True,True]                        # ⌄ → 用量 → 交接
     ok9=a['re']                                      # 頁首重繪後補回
     ok4=a['sent']==[]                                # 已有校正點，不自動送

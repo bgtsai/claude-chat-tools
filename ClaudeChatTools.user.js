@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Claude 對話工具
 // @namespace    https://github.com/bgtsai/claude-chat-tools
-// @version      0.15.0
+// @version      0.15.2
 // @description  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）。合併自 claude-context-meter、claude-context-usage-grid、claude-chat-handover、cooldown-flipclock
 // @author       bgtsai
 // @match        https://claude.ai/*
@@ -19,7 +19,7 @@
 // 用量沿用舊前綴 ccm:（localStorage），舊設定不用搬；交接只用 sessionStorage，方格圖不存東西。
 (function () {
     'use strict';
-    const TOOLS_VERSION = '0.15.0';
+    const TOOLS_VERSION = '0.15.2';
     const TOOLS = {}; // 模組之間的介面：handover.run（交接模組）、meter（用量模組的 state 與設定）
     // v0.10.3：頁首（標題、⋯、Project 連結）集中在這裡找，兩個模組共用。
     // 2026-12-08 claude.ai 改版：沒有 [data-testid="session-title-split"] 了，頁首在 main 裡（外框有時是 toolbar「頁面工具」、有時是 banner）：
@@ -116,7 +116,6 @@
         isWaiting: () => { const a = load('await:' + curCid(), 0); return a === 'manual' || a === 'suggest'; },
         isDark: () => isDark(),   // v0.13.0：交接鈕的淡藍底分深淺色
         pill: (n, h, t) => pill(n, h, t), // v0.14.0：交接鈕跟用量標籤共用膠囊樣式
-        fixWidth: (n, ts, f) => fixWidth(n, ts, f),
         // 手動交接：代送請求，記下「等〔交接就緒〕」；成功回 true
         // kind：manual＝使用者按交接鈕；suggest＝Claude 寫了〔建議交接〕、自動交接開著。兩者〔交接就緒〕後都接著開新串
         requestHandoff: async (kind) => {
@@ -835,9 +834,8 @@
         }
         if (more.nextElementSibling !== el) {
             const h = Math.round(more.getBoundingClientRect().height) || 28;
-            el.style.height = h + 'px'; // 跟 ⋯ 同高（量出來的版面值，不是樣式 token）
+            el.style.height = h + 'px'; // 跟 ⋯ 同高（量出來的版面值，不是樣式 token）；寬度是 token --ccm-pill-w
             more.after(el);
-            if (!el.__fw) { el.__fw = 1; if (document.fonts) document.fonts.ready.then(() => { el.__fwOK = 0; }); }
         }
         return true;
     }
@@ -845,7 +843,6 @@
         if (!document.body) return;
         const onChat = CHAT_RE.test(location.pathname);
         if (!onChat || !mount()) { if (el) el.style.display = 'none'; if (strip) renderStrip(null); closePanel(); return; }
-        if (!el.__fwOK) requestAnimationFrame(() => { if (el.style.display !== 'none') fixMeterWidth(); });
         const L = state.last;
         // v0.9.0：已交接的舊串（標題開頭 (old)）只是翻資料，百分比沒有意義：只寫「已交接」、淡色、沒有燈帶（使用者定，2026-12-02）
         if (isOldTitle()) {
@@ -855,8 +852,11 @@
         el.style.display = L || state.err ? 'inline-flex' : 'none';
         if (!L) { setTxt('—'); el.title = state.err || ''; paint('normal'); renderStrip(null); renderPanel(); return; }
         // 暫停時一定要看得出來，不然會忘記關過、以為腳本壞了（使用者定）；超過 14 天的舊對話也註明為什麼不自動
-        setTxt(Math.round(L.pct * 100) + '%' + (L.switchWorth ? '・建議換串' : '') + (isPaused() ? '・自動暫停' : gate() === 'stale' ? '・不自動（超過 ' + CFG.STALE_DAYS + ' 天）' : ''));
-        el.title = '點一下看詳細資料';
+        // v0.15.1：標籤固定寬、只放百分比（使用者：跟交接鈕一樣大）。原本接在後面的補充字改放提示：
+        // 建議換串另有藍色外框、自動暫停另有底部燈帶流光
+        setTxt(Math.round(L.pct * 100) + '%');
+        const extra = [L.switchWorth ? 'Claude 建議換串' : '', isPaused() ? '自動觸發已暫停' : gate() === 'stale' ? '不自動（超過 ' + CFG.STALE_DAYS + ' 天）' : ''].filter(Boolean);
+        el.title = (extra.length ? extra.join('・') + '\n' : '') + '點一下看詳細資料';
         paint(L.pct >= opts().thr ? 'high' : L.pct >= CFG.WARN_PCT ? 'warn' : L.switchWorth ? 'sug' : 'normal');
         renderStrip(L.pct >= opts().thr ? 'red' : L.pct >= CFG.WARN_PCT ? 'yellow' : L.switchWorth ? 'blue' : null);
         renderPanel();
@@ -871,18 +871,6 @@
     // v0.13.0 的「淡灰底、沒外框」在深色主題只比背景亮一點，看不出是按鈕（使用者 2026-12-10）。
     // hover：Claude 自己沒有，我們把各主題靠來顯眼的那一樣加強一階（淺色陰影加深、深色外框 24%＋疊 4% 白）。
     // 有狀態（tone）：外框換成狀態色 60%，底色不染——膠囊的底是辨識特徵；外框固定 1px，切換不跳動。
-    // v0.15.0：頁首元件的寬度一開始就固定成「會出現的最長文字」的寬度，內容變了也不跳（使用者 2026-12-10：視覺穩定）。
-    // 寬度是量出來的版面值（跟字型有關），不是樣式 token；字型晚載入時再量一次。
-    function fixWidth(node, texts, setText) {
-        if (!node.isConnected) return false;
-        const keep = node.style.minWidth; node.style.minWidth = '0';
-        const cur = node.__fwText; let w = 0;
-        for (const t of texts) { setText(t); w = Math.max(w, node.getBoundingClientRect().width); }
-        setText(cur == null ? texts[0] : cur);
-        node.style.minWidth = w ? Math.ceil(w) + 'px' : keep;
-        node.style.justifyContent = 'center';
-        return w > 0; // 還沒顯示（display:none）時量到 0：不算數，之後再量（改寫實測踩到）
-    }
     // v0.15.0：頁首兩顆只套 class（.ccm-ui .ccm-pill .ccm-raised）與 data-tone，顏色都在 UI_CSS
     function pill(node, _hov, tone) {
         ensureUiCss();
@@ -911,7 +899,7 @@
 .ccm-ui{
  --ccm-s1:4px;--ccm-s2:8px;--ccm-s3:12px;--ccm-s4:16px;
  --ccm-fs:14px;--ccm-lh:20px;--ccm-fs-sm:13px;--ccm-lh-sm:18px;--ccm-h:28px;--ccm-r:8px;
- --ccm-col:73px; /* 面板柵格：內容寬 316＝4 欄 × 73＋3 × 間距 8（03 第㉒節；分段選項的 4 格也是這個） */
+ --ccm-col:73px;--ccm-pill-w:80px; /* 頁首兩顆同寬（4 個字＋左右內距；用量標籤＝圓點＋100%） */ /* 面板柵格：內容寬 316＝4 欄 × 73＋3 × 間距 8（03 第㉒節；分段選項的 4 格也是這個） */
  --ccm-base:var(--cds-bg-000,#fff);--ccm-bg:var(--cds-surface-popover,#fff);
  --ccm-fg:var(--cds-text-primary,rgba(0,0,0,.9));--ccm-dim:var(--cds-text-secondary,rgba(0,0,0,.6));--ccm-line:rgba(0,0,0,.1);
  --ccm-track:var(--cds-fill-ghost-hover,rgba(0,0,0,.05));--ccm-accent:var(--cds-fill-accent,#257de0);--ccm-off:rgba(0,0,0,.25);
@@ -938,7 +926,7 @@
 /* 焦點：鍵盤移動時看得到（03 第⑮節），滑鼠點不出現 */
 .ccm-ui :focus-visible,.ccm-ui:focus-visible{outline:2px solid var(--ccm-focus);outline-offset:2px}
 /* 頁首膠囊 */
-.ccm-pill{display:inline-flex;align-items:center;flex:0 0 auto;gap:6px;height:var(--ccm-h);margin-left:var(--ccm-s2);padding:0 10px;border-radius:var(--ccm-r);
+.ccm-pill{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:var(--ccm-pill-w);gap:6px;height:var(--ccm-h);margin-left:var(--ccm-s2);padding:0 10px;border-radius:var(--ccm-r);
  font:inherit;font-size:var(--ccm-fs);line-height:var(--ccm-lh);white-space:nowrap;cursor:pointer;color:var(--ccm-fg)}
 .ccm-pill[data-tone="warn"]{border-color:color-mix(in srgb,var(--ccm-tone-warn) 60%,transparent);color:var(--ccm-tone-warn-fg)}
 .ccm-pill[data-tone="high"]{border-color:color-mix(in srgb,var(--ccm-tone-high) 60%,transparent);color:var(--ccm-tone-high-fg)}
@@ -956,17 +944,19 @@
 .ccm-panel{box-sizing:border-box;border-radius:14px;background:var(--ccm-bg);color:var(--ccm-fg);padding:var(--ccm-s3) 14px;
  box-shadow:0 0 0 1px rgba(0,0,0,.08),0 8px 24px rgba(0,0,0,.12),0 2px 6px rgba(0,0,0,.08);font-size:var(--ccm-fs);line-height:var(--ccm-lh)}
 .ccm-panel.ccm-dark{box-shadow:inset 0 0 0 1px rgba(255,255,255,.04),0 8px 24px rgba(0,0,0,.32),0 2px 6px rgba(0,0,0,.2)}
-.ccm-panel .ccm-ui-sec{margin-top:var(--ccm-s3);padding-top:var(--ccm-s3);border-top:1px solid var(--ccm-line)}
-.ccm-panel .ccm-ui-basis{margin-top:var(--ccm-s2);padding-top:var(--ccm-s2);border-top:1px solid var(--ccm-line);color:var(--ccm-dim)}
-.ccm-panel .ccm-ui-head{display:flex;justify-content:space-between;align-items:center;gap:var(--ccm-s2)}
-.ccm-panel .ccm-ui-head>div:first-child{display:flex;align-items:center;gap:var(--ccm-s2)}
-.ccm-panel .ccm-ui-small{margin-top:6px;font-size:var(--ccm-fs-sm);line-height:var(--ccm-lh-sm);color:var(--ccm-dim)}
+/* 分隔線 1px 算進間距：線＋內距＝12，才落在 4 的格線上 */
+.ccm-panel .ccm-ui-sec{margin-top:var(--ccm-s3);padding-top:calc(var(--ccm-s3) - 1px);border-top:1px solid var(--ccm-line)}
+.ccm-panel .ccm-ui-basis{margin-top:var(--ccm-s2);padding-top:calc(var(--ccm-s2) - 1px);border-top:1px solid var(--ccm-line);color:var(--ccm-dim)}
+.ccm-panel .ccm-ui-head{display:flex;justify-content:space-between;align-items:center;gap:var(--ccm-s2);min-height:var(--ccm-h)}
+.ccm-panel .ccm-ui-head>div:last-child{display:flex;align-items:center;gap:var(--ccm-s2)}
+.ccm-panel .ccm-ui-small{margin-top:var(--ccm-s1);font-size:var(--ccm-fs-sm);line-height:var(--ccm-lh-sm);color:var(--ccm-dim)}
 .ccm-panel .ccm-ui-head .ccm-ui-small,.ccm-panel .ccm-ui-row .ccm-ui-small{margin-top:0}
 .ccm-panel .ccm-ui-dim{color:var(--ccm-dim)}
 .ccm-panel .ccm-ui-warn{color:var(--ccm-warn)}
 .ccm-panel .ccm-ui-label{margin-top:var(--ccm-s3)}
 .ccm-panel .ccm-ui-gap{margin-top:var(--ccm-s2)}
-.ccm-panel .ccm-ui-row{margin-top:10px;display:flex;align-items:center;gap:10px}
+.ccm-panel .ccm-ui-row{margin-top:var(--ccm-s3);display:flex;align-items:center;justify-content:space-between;gap:var(--ccm-s2)}
+.ccm-panel .ccm-ui-row>.ccm-ui-btn{flex:0 0 auto}
 /* 按鈕寬度＝柵格 1 欄（73，四個字以內放得進；更長的字要改 2 欄 .ccm-ui-btn2）；文字置中（使用者 2026-12-10：校正跟其他按鈕大小不一） */
 .ccm-panel .ccm-ui-btn{width:var(--ccm-col);text-align:center;height:var(--ccm-h);padding:0;border-radius:var(--ccm-r);font:inherit;font-size:var(--ccm-fs);line-height:var(--ccm-lh);color:inherit;cursor:pointer;white-space:nowrap}
 .ccm-panel .ccm-ui-btn2{width:calc(var(--ccm-col) * 2 + var(--ccm-s2))}
@@ -979,11 +969,17 @@
 .ccm-panel .ccm-seg>button:hover{color:var(--ccm-fg)}
 .ccm-panel .ccm-seg>button[aria-pressed="true"]{color:var(--ccm-fg);cursor:default}
 .ccm-panel .ccm-seg>button[aria-disabled="true"]{opacity:.45;cursor:default}
-.ccm-panel .ccm-ui-sw{position:relative;flex:0 0 auto;width:36px;height:20px;padding:0;border:0;border-radius:10px;cursor:pointer;background:var(--ccm-off)}
-.ccm-panel .ccm-ui-sw[aria-checked="true"]{background:var(--ccm-accent)}
+.ccm-panel .ccm-ui-sw{position:relative;flex:0 0 auto;box-sizing:border-box;width:48px;height:var(--ccm-h);padding:0;border:1px solid var(--ccm-line);border-radius:var(--ccm-r);cursor:pointer;background:var(--ccm-track)}
+/* v0.15.2：開關改成跟按鈕同一家族——高 28、圓角 8 的方形軌道；滑塊是浮起來的方塊（圓角 5），中間兩道刻痕當握把（使用者 2026-12-10） */
+.ccm-panel .ccm-ui-sw[aria-checked="true"]{background:var(--ccm-accent);border-color:transparent}
 .ccm-panel .ccm-ui-sw[aria-disabled="true"]{opacity:.45;cursor:default}
-.ccm-panel .ccm-ui-sw>span{position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:8px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:left .12s}
-.ccm-panel .ccm-ui-sw[aria-checked="true"]>span{left:18px}
+.ccm-panel .ccm-ui-sw>span{position:absolute;top:3px;left:3px;width:20px;height:20px;box-sizing:border-box;border-radius:5px;background:#fff;
+ box-shadow:0 0 0 1px rgba(0,0,0,.08),0 1px 3px rgba(0,0,0,.25);transition:left .12s}
+.ccm-panel .ccm-ui-sw>span::before,.ccm-panel .ccm-ui-sw>span::after{content:"";position:absolute;top:6px;width:1px;height:8px;background:rgba(0,0,0,.18)}
+.ccm-panel .ccm-ui-sw>span::before{left:7px}.ccm-panel .ccm-ui-sw>span::after{left:11px}
+.ccm-panel .ccm-ui-sw[aria-checked="true"]>span{left:23px}
+/* v0.15.2：文字靠左、控制項靠右（開關、按鈕、分段選項都一樣）——設定清單的慣例，讀的人左邊看說明、右邊找操作 */
+.ccm-panel .ccm-ui-ctl{display:flex;justify-content:flex-end}
 @media (prefers-reduced-motion:reduce){.ccm-ui,.ccm-ui *{transition:none!important}}
 `;
     function ensureUiCss() {
@@ -1045,14 +1041,14 @@
         b.title = '送 /context 量一次實際用量';
         const off = busy || typing;
         b.setAttribute('aria-disabled', off ? 'true' : 'false');
-        const why = row(typing && !busy ? '輸入框有字，先送出或清空' : (L && L.server && !busy ? '已每輪讀伺服器實際用量，通常不用校正' : ''), '', 'ccm-ui-small' + (typing && !busy ? ' ccm-ui-warn' : ''));
+        const why = row(typing && !busy ? '輸入框有字，先送出或清空' : (L && L.server && !busy ? '已讀伺服器實際用量，通常不用校正' : ''), '', 'ccm-ui-small' + (typing && !busy ? ' ccm-ui-warn' : ''));
         why.className += ' ccm-why';
         b.addEventListener('click', () => {
             if (off) return;
             const cid = (location.pathname.match(CHAT_RE) || [])[1], idx = state.last && state.last.calib ? state.last.calib.idx : -1;
             sendContext('校正').then(ok => { if (ok && cid) state.pendManual = { cid, idx, t: Date.now() }; });
         });
-        act.append(b, why);
+        act.append(why, b); // 說明靠左、按鈕靠右
         parts.push(act);
         parts.push(pauseSection());
         parts.push(...autoSections());
@@ -1086,9 +1082,11 @@
     // 面板段落的小工具（全部套 UI_CSS 的 class）
     const uiDiv = (cls, txt) => { const x = document.createElement('div'); if (cls) x.className = cls; if (txt != null) x.textContent = txt; return x; };
     const uiSmall = (txt, warn) => uiDiv('ccm-ui-small' + (warn ? ' ccm-ui-warn' : ''), txt);
+    // v0.15.1：每段標題列同一個結構——標題靠左、狀態＋開關靠右，高度固定 28；有沒有開關，標題都對齊同一條左線（使用者：不整齊）
     const uiHead = (label, status, sw) => {
-        const h = uiDiv('ccm-ui-head'), l = uiDiv(''); if (sw) l.append(sw); l.append(label);
-        h.append(l, uiDiv('ccm-ui-small ccm-status', status)); return h;
+        const h = uiDiv('ccm-ui-head'), r = uiDiv('');
+        r.append(uiDiv('ccm-ui-small ccm-status', status)); if (sw) r.append(sw);
+        h.append(uiDiv('', label), r); return h;
     };
     const uiBtn = (txt, cls, onClick) => {
         const b = document.createElement('button'); b.type = 'button'; b.className = 'ccm-ui-btn ccm-raised ' + cls; b.textContent = txt;
@@ -1112,9 +1110,9 @@
         s1.append(uiHead('自動續做', L.continuing ? '續做中・已自動 ' + (L.autoN || 0) + ' 次（上限 ' + CFG.CONT_MAX + '）' : '沒有在續做'));
         s1.append(uiSmall('Claude 一批做完寫〔續做〕時，用量夠就自動回「繼續」；只續做你已經同意的分批計畫'));
         s1.append(uiDiv('ccm-ui-label', '停止門檻'), uiSmall('目前用量加上下一批的預估超過就停；黃燈、紅燈也照這條線。約 80% 會被自動壓縮，停下後還要留歸檔交接的空間'));
-        const t = uiDiv('ccm-ui-gap'); t.append(seg(THR_OPTS.map(v => [v, Math.round(v * 100) + '%']), o.thr, v => setOpt('thr', v))); s1.append(t);
+        const t = uiDiv('ccm-ui-gap ccm-ui-ctl'); t.append(seg(THR_OPTS.map(v => [v, Math.round(v * 100) + '%']), o.thr, v => setOpt('thr', v))); s1.append(t);
         s1.append(uiDiv('ccm-ui-label', '停下來時'), uiSmall('到門檻、連續自動 ' + CFG.CONT_MAX + ' 次時，請 Claude 做到哪裡再停'));
-        const u = uiDiv('ccm-ui-gap'); u.append(seg([['draft', '只記草稿'], ['archive', '先歸檔'], ['handoff', '歸檔交接']], effOnStop(o), v => setOpt('onStop', v))); s1.append(u);
+        const u = uiDiv('ccm-ui-gap ccm-ui-ctl'); u.append(seg([['draft', '只記草稿'], ['archive', '先歸檔'], ['handoff', '歸檔交接']], effOnStop(o), v => setOpt('onStop', v))); s1.append(u);
         out.push(s1);
         // 自動交接
         const s2 = uiDiv('ccm-ui-sec ccm-sec-handoff');
@@ -1125,8 +1123,8 @@
                        : uiSmall('「停下來時」選「歸檔交接」才能自動交接', true));
         // v0.9.0：手動強制換串（Claude 寫不了〔交接就緒〕時的退路）
         const fr = uiDiv('ccm-ui-row');
-        fr.append(uiBtn('強制換串', 'ccm-force', forceHandover));
-        s2.append(fr, uiSmall('Claude 寫不了交接時的退路：先自己複製開場白再按，不經過 Claude 直接開新對話串（會先確認）'));
+        fr.append(uiSmall('Claude 寫不了交接時的退路：先自己複製開場白再按，不經過 Claude 直接開新對話串（會先確認）'), uiBtn('強制換串', 'ccm-force', forceHandover));
+        s2.append(fr);
         if (state.forceMsg) s2.append(uiSmall(state.forceMsg, true));
         out.push(s2);
         // 自動允許授權
@@ -1157,8 +1155,7 @@
         if (state.resendLog) s4.append(uiSmall(state.resendLog.msg.slice(0, 50)));
         if (state.blockedNote && state.blockedNote.cid === cid) s4.append(uiSmall('訊息送出後才被擋住、沒有回覆：重置後請自己按重試', true));
         const or = uiDiv('ccm-ui-row');
-        or.append(uiBtn('開啟倒數', 'ccm-cool-open', () => { if (C) C.open().then(m => { state.coolMsg = m || ''; renderPanel(); }); }));
-        or.append(uiDiv('ccm-ui-small', '額度重置倒數'));
+        or.append(uiDiv('ccm-ui-small', '額度重置倒數'), uiBtn('開啟倒數', 'ccm-cool-open', () => { if (C) C.open().then(m => { state.coolMsg = m || ''; renderPanel(); }); }));
         s4.append(or);
         if (state.coolMsg) s4.append(uiSmall(state.coolMsg, true));
         out.push(s4);
@@ -1227,10 +1224,7 @@
         } else b.style.cssText = lay + 'display:none';
         strip.style.opacity = '1';
     }
-    function setTxt(t) { el.__fwText = t; const x = el.querySelector('.ccm-txt'); if (x) { if (x.textContent !== t) x.textContent = t; } else el.textContent = t; }
-    // 固定寬度以「100%」「已交接」為準（數字用等寬數字）；後面接的「・建議換串」這類補充字會讓它變寬——見交接紀錄 v0.15.0
-    const METER_W = ['100%', '已交接', '—'];
-    function fixMeterWidth() { const x = el.querySelector('.ccm-txt'); if (fixWidth(el, METER_W, t => { x.textContent = t; })) el.__fwOK = 1; }
+    function setTxt(t) { const x = el.querySelector('.ccm-txt'); if (x) { if (x.textContent !== t) x.textContent = t; } else el.textContent = t; }
     function paint(level) {
         el.dataset.level = level;
         pill(el, false, level); // 字色、圓點色、外框色都由 data-tone 決定（UI_CSS）
@@ -2087,11 +2081,7 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
     // 用量標籤（browser-tools/claude-context-meter 的 .ccm-meter）也掛在 ⌄ 後面，順序固定為 ⌄ → 用量 → 交接；
     // 兩支腳本各自補插時才不會互換位置。
     placeBtn(b, more);
-    // v0.15.0：寬度固定成最長狀態文字的寬度，狀態換了按鈕不跳
-    const fw = () => { if (TOOLS.meter && TOOLS.meter.fixWidth) { b.__fwText = b.textContent; TOOLS.meter.fixWidth(b, HO_LABELS, t => { b.textContent = t; }); } };
-    requestAnimationFrame(fw); if (document.fonts) document.fonts.ready.then(fw);
   }
-  const HO_LABELS = ['交接', '建議交接', '交接準備中…', '可以交接了', '交接中…'];
   // 順序固定 ⋯ → 用量 → 交接：用量標籤緊接在 ⋯ 後面時排在它後面，否則排在 ⋯ 後面（用量那邊自己會擺回 ⋯ 正後方）
   const HO_TIP = {
     normal: '請 Claude 歸檔並寫交接，寫好後自動開同一個 Project 的新對話串',
@@ -2130,7 +2120,8 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
     const M = TOOLS.meter, ready = !!(M && M.state.handoffText);
     const waiting = !!(M && M.isWaiting());
     const sug = !!(M && M.state.last && M.state.last.switchWorth); // Claude 寫了〔建議交接〕（v0.4.0）
-    const label = running ? '交接中…' : ready ? '可以交接了' : waiting ? '交接準備中…' : sug ? '建議交接' : '交接';
+    // v0.15.1：照 03 第㉒節「字放不下就改短」，狀態文字都在 4 個字以內，按鈕固定寬（--ccm-pill-w）
+    const label = running ? '交接中…' : ready ? '可交接' : waiting ? '準備中…' : sug ? '建議交接' : '交接';
     const tip = running ? HO_TIP.running : ready ? HO_TIP.ready : waiting ? HO_TIP.waiting : HO_TIP.normal;
     if (b.title !== tip) b.title = tip;
     const spans = [...b.querySelectorAll('span')].filter((x) => !x.children.length && x.textContent.trim());
