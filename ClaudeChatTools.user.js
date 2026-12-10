@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Claude 對話工具
 // @namespace    https://github.com/bgtsai/claude-chat-tools
-// @version      0.14.4
+// @version      0.14.5
 // @description  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）。合併自 claude-context-meter、claude-context-usage-grid、claude-chat-handover、cooldown-flipclock
 // @author       bgtsai
 // @match        https://claude.ai/*
@@ -19,7 +19,7 @@
 // 用量沿用舊前綴 ccm:（localStorage），舊設定不用搬；交接只用 sessionStorage，方格圖不存東西。
 (function () {
     'use strict';
-    const TOOLS_VERSION = '0.14.4';
+    const TOOLS_VERSION = '0.14.5';
     const TOOLS = {}; // 模組之間的介面：handover.run（交接模組）、meter（用量模組的 state 與設定）
     // v0.10.3：頁首（標題、⋯、Project 連結）集中在這裡找，兩個模組共用。
     // 2026-12-08 claude.ai 改版：沒有 [data-testid="session-title-split"] 了，頁首在 main 裡（外框有時是 toolbar「頁面工具」、有時是 banner）：
@@ -869,10 +869,14 @@
     // v0.13.0 的「淡灰底、沒外框」在深色主題只比背景亮一點，看不出是按鈕（使用者 2026-12-10）。
     // hover：Claude 自己沒有，我們把各主題靠來顯眼的那一樣加強一階（淺色陰影加深、深色外框 24%＋疊 4% 白）。
     // 有狀態（tone）：外框換成狀態色 60%，底色不染——膠囊的底是辨識特徵；外框固定 1px，切換不跳動。
+    // v0.14.5：頁首兩顆也改成整顆浮起來，跟設定面板的按鈕同一套（使用者 2026-12-10）。
+    //   淺色＝白底＋細框（外框色 12% 黑，透明佔位改成實際的框）＋投影；深色＝底色疊 14% 白（rgb(25)→rgb(58)）＋頂端亮邊＋深投影。
     const PILL = {
-        light: { bg: '#fff', bgHov: '#fff', bd: 'transparent', bdHov: 'transparent',
-                 sh: '0 0 1px rgba(10,10,10,.28), 0 1px 3px rgba(10,10,10,.12)', shHov: '0 0 1px rgba(10,10,10,.40), 0 1px 4px rgba(10,10,10,.18)' },
-        dark: { bg: 'rgb(25,25,25)', bgHov: 'rgb(34,34,34)', bd: 'rgba(255,255,255,.12)', bdHov: 'rgba(255,255,255,.24)', sh: 'none', shHov: 'none' },
+        light: { bg: '#fff', bgHov: '#fff', bd: 'rgba(0,0,0,.12)', bdHov: 'rgba(0,0,0,.16)',
+                 sh: '0 1px 3px rgba(0,0,0,.14)', shHov: '0 2px 6px rgba(0,0,0,.18)' },
+        dark: { bg: 'rgb(58,58,58)', bgHov: 'rgb(71,71,71)', bd: 'rgba(255,255,255,.06)', bdHov: 'rgba(255,255,255,.10)',
+                sh: 'inset 0 1px 0 rgba(255,255,255,.10), 0 1px 2px rgba(0,0,0,.45), 0 2px 6px rgba(0,0,0,.35)',
+                shHov: 'inset 0 1px 0 rgba(255,255,255,.12), 0 2px 4px rgba(0,0,0,.5), 0 4px 10px rgba(0,0,0,.4)' },
     };
     const TONE = { warn: ['#c98a00', '#e0a92a'], high: ['#c8372d', '#e5584d'], sug: ['#2f6fdb', '#5b8ff0'] }; // [淺色, 深色]
     function pill(node, hov, tone) {
