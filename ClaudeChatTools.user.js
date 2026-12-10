@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Claude 對話工具
 // @namespace    https://github.com/bgtsai/claude-chat-tools
-// @version      0.14.1
+// @version      0.14.2
 // @description  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）。合併自 claude-context-meter、claude-context-usage-grid、claude-chat-handover、cooldown-flipclock
 // @author       bgtsai
 // @match        https://claude.ai/*
@@ -19,7 +19,7 @@
 // 用量沿用舊前綴 ccm:（localStorage），舊設定不用搬；交接只用 sessionStorage，方格圖不存東西。
 (function () {
     'use strict';
-    const TOOLS_VERSION = '0.14.1';
+    const TOOLS_VERSION = '0.14.2';
     const TOOLS = {}; // 模組之間的介面：handover.run（交接模組）、meter（用量模組的 state 與設定）
     // v0.10.3：頁首（標題、⋯、Project 連結）集中在這裡找，兩個模組共用。
     // 2026-12-08 claude.ai 改版：沒有 [data-testid="session-title-split"] 了，頁首在 main 裡（外框有時是 toolbar「頁面工具」、有時是 banner）：
@@ -890,10 +890,55 @@
         document.removeEventListener('keydown', onEsc, true);
         document.removeEventListener('pointerdown', onOutside, true);
     }
+    // ── v0.14.2：面板的共用樣式（一份樣式表，面板裡的元件一律套 class，不再各自寫 inline 顏色）──
+    // 顏色直接用 claude.ai 自己的設計變數（--cds-*），跟著網站主題走；括號裡是 2026-12-10 從使用者存的頁面量到的值，
+    // 變數不存在時才用（.ccm-dark＝深色那一組）。外框圓角、陰影照 claude.ai 帳號選單（彈出選單）。
+    const UI_CSS = `
+.ccm-panel{--ccm-bg:var(--cds-surface-popover,#fff);--ccm-fg:var(--cds-text-primary,rgba(0,0,0,.9));--ccm-dim:var(--cds-text-secondary,rgba(0,0,0,.6));
+ --ccm-line:rgba(0,0,0,.1);--ccm-fill:var(--cds-fill-secondary,rgba(0,0,0,.05));--ccm-fill-hov:var(--cds-fill-secondary-hover,rgba(0,0,0,.075));
+ --ccm-track:var(--cds-fill-ghost-hover,rgba(0,0,0,.05));--ccm-accent:var(--cds-fill-accent,#257de0);--ccm-on-accent:var(--cds-on-accent,#fff);
+ --ccm-warn:#9a5b00;--ccm-off:rgba(0,0,0,.25);
+ box-sizing:border-box;border-radius:14px;background:var(--ccm-bg);color:var(--ccm-fg);
+ box-shadow:0 0 0 1px rgba(0,0,0,.08),0 8px 24px rgba(0,0,0,.12),0 2px 6px rgba(0,0,0,.08);font-size:14px;line-height:20px}
+.ccm-panel.ccm-dark{--ccm-bg:var(--cds-surface-popover,#303030);--ccm-fg:var(--cds-text-primary,rgba(255,255,255,.93));--ccm-dim:var(--cds-text-secondary,rgba(255,255,255,.57));
+ --ccm-line:rgba(255,255,255,.1);--ccm-fill:var(--cds-fill-secondary,rgba(255,255,255,.15));--ccm-fill-hov:var(--cds-fill-secondary-hover,rgba(255,255,255,.22));
+ --ccm-track:var(--cds-fill-ghost-hover,rgba(255,255,255,.075));--ccm-warn:#ffd37a;--ccm-off:rgba(255,255,255,.25);
+ box-shadow:inset 0 0 0 1px rgba(255,255,255,.04),0 8px 24px rgba(0,0,0,.32),0 2px 6px rgba(0,0,0,.2)}
+.ccm-panel .ccm-ui-sec{margin-top:12px;padding-top:12px;border-top:1px solid var(--ccm-line)}
+.ccm-panel .ccm-ui-basis{margin-top:8px;padding-top:8px;border-top:1px solid var(--ccm-line);color:var(--ccm-dim)}
+.ccm-panel .ccm-ui-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.ccm-panel .ccm-ui-head>div:first-child{display:flex;align-items:center;gap:8px}
+.ccm-panel .ccm-ui-small{margin-top:6px;font-size:13px;line-height:18px;color:var(--ccm-dim)}
+.ccm-panel .ccm-ui-head .ccm-ui-small{margin-top:0}
+.ccm-panel .ccm-ui-dim{color:var(--ccm-dim)}
+.ccm-panel .ccm-ui-warn{color:var(--ccm-warn)}
+.ccm-panel .ccm-ui-label{margin-top:12px}
+.ccm-panel .ccm-ui-btn{box-sizing:border-box;height:28px;padding:0 12px;border:0;border-radius:8px;font:inherit;font-size:14px;line-height:20px;color:inherit;background:var(--ccm-fill);cursor:pointer;white-space:nowrap}
+.ccm-panel .ccm-ui-btn:hover{background:var(--ccm-fill-hov)}
+.ccm-panel .ccm-ui-btn[aria-disabled="true"]{opacity:.45;cursor:default;background:var(--ccm-fill)}
+.ccm-panel .ccm-ui-row{margin-top:10px;display:flex;align-items:center;gap:10px}
+.ccm-panel .ccm-ui-link{margin-top:4px;padding:0;border:0;background:none;font:inherit;font-size:13px;color:var(--ccm-dim);text-decoration:underline;cursor:pointer}
+.ccm-panel .ccm-seg{display:inline-flex;gap:16px;padding:3px;border-radius:12px;background:var(--ccm-track);border:1px solid var(--ccm-line)}
+.ccm-panel .ccm-seg>button{width:65px;height:28px;padding:0;border:0;border-radius:9px;font:inherit;font-size:13px;line-height:1;white-space:nowrap;cursor:pointer;background:none;color:var(--ccm-dim)}
+.ccm-panel .ccm-seg>button:hover{color:var(--ccm-fg)}
+.ccm-panel .ccm-seg>button[aria-pressed="true"]{background:var(--ccm-bg);color:var(--ccm-fg);box-shadow:0 0 0 1px var(--ccm-line),0 1px 3px rgba(0,0,0,.2);cursor:default}
+.ccm-panel .ccm-seg>button[aria-disabled="true"]{opacity:.45;cursor:default;color:var(--ccm-dim)}
+.ccm-panel .ccm-ui-sw{position:relative;flex:0 0 auto;width:36px;height:20px;padding:0;border:0;border-radius:10px;cursor:pointer;background:var(--ccm-off)}
+.ccm-panel .ccm-ui-sw[aria-checked="true"]{background:var(--ccm-accent)}
+.ccm-panel .ccm-ui-sw[aria-disabled="true"]{opacity:.45;cursor:default}
+.ccm-panel .ccm-ui-sw>span{position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:8px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25)}
+.ccm-panel .ccm-ui-sw[aria-checked="true"]>span{left:18px}
+`;
+    function ensureUiCss() {
+        if (document.getElementById('ccm-ui-css')) return;
+        const st = document.createElement('style'); st.id = 'ccm-ui-css'; st.textContent = UI_CSS;
+        (document.head || document.documentElement).append(st);
+    }
     function togglePanel() {
         if (panel) { closePanel(); return; }
         panel = document.createElement('div');
         panel.className = 'ccm-panel';
+        ensureUiCss();
         document.body.append(panel);
         document.addEventListener('keydown', onEsc, true);      // 捕獲階段：一次只關最上層（03 第⑮節）
         document.addEventListener('pointerdown', onOutside, true);
@@ -905,17 +950,16 @@
         const L = state.last, d = isDark();
         const r = el.getBoundingClientRect();
         const old = isOldTitle();
-        const fg = d ? '#eeeeee' : '#1f1f1f', dim = d ? '#a6a6a6' : '#767676', line = d ? 'rgba(255,255,255,.16)' : 'rgba(0,0,0,.10)';
-        panel.style.cssText = 'position:fixed;z-index:2147483646;box-sizing:border-box;width:344px;padding:12px 14px;border-radius:8px;'
-            + 'font-size:14px;line-height:20px;left:' + Math.round(r.left) + 'px;top:' + Math.round(r.bottom + 8) + 'px;max-height:calc(100vh - ' + Math.round(r.bottom + 24) + 'px);overflow:auto;'
-            + 'background:' + (d ? '#30302e' : '#f4f4f2') + ';color:' + fg + ';border:1px solid ' + line + ';box-shadow:0 4px 16px rgba(0,0,0,' + (d ? '.5' : '.14') + ')';
+        panel.classList.toggle('ccm-dark', d); // 顏色都在 UI_CSS
+        panel.style.cssText = 'position:fixed;z-index:2147483646;width:344px;padding:12px 14px;'
+            + 'left:' + Math.round(r.left) + 'px;top:' + Math.round(r.bottom + 8) + 'px;max-height:calc(100vh - ' + Math.round(r.bottom + 24) + 'px);overflow:auto';
         const busy = state.autoPending || !!state.calibWait;
         const ed = document.querySelector(SEL.input);
         const typing = !!(ed && ed.innerText.trim());
-        const row = (txt, css) => { const x = document.createElement('div'); x.style.cssText = css || ''; x.textContent = txt; return x; };
+        const row = (txt, css, cls) => { const x = document.createElement('div'); x.style.cssText = css || ''; if (cls) x.className = cls; x.textContent = txt; return x; };
         const parts = [];
         // v0.9.0：已交接的舊串只放一句說明（不放用量、續做、交接這些會催你動作的段落）
-        if (old) { const n = row('標題開頭是 (old)，腳本在這串不會自動做任何事；把 (old) 拿掉就恢復。', 'color:' + dim); n.className = 'ccm-old-note'; panel.replaceChildren(n); return; }
+        if (old) { const n = row('這串已交接（標題開頭是 (old)），腳本在這裡不會自動做任何事；把 (old) 拿掉就恢復。', '', 'ccm-ui-dim'); n.className += ' ccm-old-note'; panel.replaceChildren(n); return; }
         if (L) {
             parts.push(row(man(L.C) + ' / ' + man(L.win) + '（' + Math.round(L.pct * 100) + '%）', 'font-weight:600'));
             const j = document.createElement('div'); j.style.marginTop = '8px';
@@ -924,27 +968,28 @@
             if (L.suggest) j.append(document.createElement('br'), L.suggest);
             j.append(document.createElement('br'), '換新對話串約 ' + (isFinite(L.nStar) ? Math.ceil(L.nStar) : '—') + ' 輪後回本（公式估計）');
             parts.push(j);
-            const basis = row('', 'margin-top:8px;padding-top:8px;border-top:1px solid ' + line + ';color:' + dim);
-            basis.append('校正：' + L.source + (L.calib ? '（' + L.calib.ago + ' 則訊息前）' : ''), document.createElement('br'),
-                '固定部分 F ' + man(L.fixed) + '・係數 k ' + L.k + (L.compacted ? '（壓縮過，k 用' + L.kSrc + '）' : '') + '・v' + VERSION);
+            const basis = row('', '', 'ccm-ui-basis');
+            // v0.14.2：讀到伺服器實際用量時，F／k 是估算用的參數，跟顯示的數字無關，不列
+            if (L.server) basis.append('用量來源：' + L.source + '・v' + VERSION);
+            else basis.append('用量來源：' + L.source + (L.calib ? '（' + L.calib.ago + ' 則訊息前）' : ''), document.createElement('br'),
+                '估算參數：固定部分 F ' + man(L.fixed) + '・係數 k ' + L.k + (L.compacted ? '（壓縮過，k 用' + L.kSrc + '）' : '') + '・v' + VERSION);
             if (L.lastCompact) {
                 const lc = L.lastCompact, hm = t => t ? new Date(t).toTimeString().slice(0, 5) : '?';
                 basis.append(document.createElement('br'), '上次壓縮：壓縮前最後實測 ' + man(lc.before) + '（' + hm(lc.beforeAt) + '），到壓縮後第一次實測之間 '
                     + lc.tools + ' 次工具呼叫' + (lc.gap ? '，中間有中斷或久未動作' : ''));
             }
             parts.push(basis);
-        } else parts.push(row(state.err ? '⚠ ' + state.err : '還沒有資料', 'color:' + dim));
-        if (L && state.err) parts.push(row('⚠ ' + state.err, 'margin-top:6px;color:' + (d ? '#ffd37a' : '#9a5b00')));
-        const act = row('', 'margin-top:10px;display:flex;align-items:center;gap:10px');
+        } else parts.push(row(state.err ? '⚠ ' + state.err : '還沒有資料', '', 'ccm-ui-dim'));
+        if (L && state.err) parts.push(row('⚠ ' + state.err, 'margin-top:6px', 'ccm-ui-warn'));
+        const act = row('', '', 'ccm-ui-row');
         const b = document.createElement('button');
-        b.type = 'button'; b.className = 'ccm-calib';
+        b.type = 'button'; b.className = 'ccm-ui-btn ccm-calib';
         b.textContent = busy ? '校正中…' : '校正';
+        b.title = '送 /context 量一次實際用量';
         const off = busy || typing;
-        b.style.cssText = 'height:28px;padding:0 12px;border-radius:8px;box-sizing:border-box;font:inherit;color:inherit;cursor:' + (off ? 'default' : 'pointer') + ';'
-            + 'background:' + (d ? '#3a3a3a' : '#ffffff') + ';border:1px solid ' + (d ? 'rgba(255,255,255,.25)' : 'rgba(0,0,0,.25)') + ';opacity:' + (off ? '.45' : '1');
         b.setAttribute('aria-disabled', off ? 'true' : 'false');
-        const why = row(typing && !busy ? '輸入框有字，先送出或清空' : '', 'color:' + (d ? '#ffd37a' : '#9a5b00'));
-        why.className = 'ccm-why';
+        const why = row(typing && !busy ? '輸入框有字，先送出或清空' : (L && L.server && !busy ? '已每輪讀伺服器實際用量，通常不用校正' : ''), 'font-size:13px;line-height:18px', typing && !busy ? 'ccm-ui-warn' : 'ccm-ui-dim');
+        why.className += ' ccm-why';
         b.addEventListener('click', () => {
             if (off) return;
             const cid = (location.pathname.match(CHAT_RE) || [])[1], idx = state.last && state.last.calib ? state.last.calib.idx : -1;
@@ -952,124 +997,113 @@
         });
         act.append(b, why);
         parts.push(act);
-        parts.push(pauseSection(d, dim, line));
-        parts.push(...autoSections(d, dim, line));
+        parts.push(pauseSection());
+        parts.push(...autoSections());
         panel.replaceChildren(...parts);
     }
     // ── 6b. 面板的「自動續做」「自動交接」「自動允許授權」三段（mockup 1–3、6–7 區）──
     // 分段選項照語音輸入法設定頁的 .seg（選中 65×28、間距 16、框圓角 12、選中圓角 9；03 第㉒節）
-    function seg(d, items, cur, onPick, disabled) {
+    function seg(items, cur, onPick, disabled) {
         const box = document.createElement('div');
         box.className = 'ccm-seg';
-        box.style.cssText = 'display:inline-flex;gap:16px;padding:3px;border-radius:12px;background:' + (d ? 'rgba(255,255,255,.07)' : 'rgba(0,0,0,.05)') + ';border:1px solid ' + (d ? 'rgba(255,255,255,.10)' : 'rgba(0,0,0,.08)');
         for (const [v, label] of items) {
             const b = document.createElement('button');
             b.type = 'button'; b.textContent = label; b.dataset.v = String(v);
             const on = v === cur, off = disabled && disabled.includes(v);
             b.setAttribute('aria-pressed', on ? 'true' : 'false');
             if (off) b.setAttribute('aria-disabled', 'true');
-            b.style.cssText = 'width:65px;height:28px;padding:0;border:0;border-radius:9px;font:inherit;font-size:13px;line-height:1;white-space:nowrap;cursor:' + (off ? 'default' : 'pointer') + ';'
-                + (on ? 'background:' + (d ? '#F5F5F7' : '#1D1D1F') + ';color:' + (d ? '#1B1B1F' : '#FFFFFF') + ';box-shadow:0 1px 3px rgba(0,0,0,.25)'
-                      : 'background:none;color:' + (off ? (d ? '#6b6b69' : '#b3b3b0') : (d ? '#a6a6a6' : '#767676')));
             b.addEventListener('click', e => { e.stopPropagation(); if (!off && !on) onPick(v); });
             box.append(b);
         }
         return box;
     }
-    function toggle(d, on, dis, onFlip, label) {
+    function toggle(on, dis, onFlip, label) {
         const b = document.createElement('button');
-        b.type = 'button'; b.setAttribute('role', 'switch'); b.setAttribute('aria-checked', on ? 'true' : 'false'); b.setAttribute('aria-label', label);
+        b.type = 'button'; b.className = 'ccm-ui-sw'; b.setAttribute('role', 'switch'); b.setAttribute('aria-checked', on ? 'true' : 'false'); b.setAttribute('aria-label', label);
         if (dis) b.setAttribute('aria-disabled', 'true');
-        b.style.cssText = 'position:relative;flex:0 0 auto;width:36px;height:20px;padding:0;border:0;border-radius:10px;cursor:' + (dis ? 'default' : 'pointer') + ';opacity:' + (dis ? '.45' : '1') + ';background:' + (on ? (d ? '#F5F5F7' : '#1D1D1F') : (d ? 'rgba(255,255,255,.25)' : 'rgba(0,0,0,.25)'));
-        const k = document.createElement('span');
-        k.style.cssText = 'position:absolute;top:2px;left:' + (on ? 18 : 2) + 'px;width:16px;height:16px;border-radius:8px;background:' + (on ? (d ? '#1B1B1F' : '#FFFFFF') : (d ? '#30302e' : '#f4f4f2'));
-        b.append(k);
+        b.append(document.createElement('span'));
         b.addEventListener('click', e => { e.stopPropagation(); if (!dis) onFlip(!on); });
         return b;
     }
+    // 面板段落的小工具（全部套 UI_CSS 的 class）
+    const uiDiv = (cls, txt) => { const x = document.createElement('div'); if (cls) x.className = cls; if (txt != null) x.textContent = txt; return x; };
+    const uiSmall = (txt, warn) => uiDiv('ccm-ui-small' + (warn ? ' ccm-ui-warn' : ''), txt);
+    const uiHead = (label, status, sw) => {
+        const h = uiDiv('ccm-ui-head'), l = uiDiv(''); if (sw) l.append(sw); l.append(label);
+        h.append(l, uiDiv('ccm-ui-small ccm-status', status)); return h;
+    };
+    const uiBtn = (txt, cls, onClick) => {
+        const b = document.createElement('button'); b.type = 'button'; b.className = 'ccm-ui-btn ' + cls; b.textContent = txt;
+        b.addEventListener('click', e => { e.stopPropagation(); onClick(); }); return b;
+    };
     // v0.9.0：自動觸發的總開關（跟 Tampermonkey 選單同一個狀態）。只關腳本自己動手的事，不用重新整理、不用停用腳本
-    function pauseSection(d, dim, line) {
-        const warnC = d ? '#ffd37a' : '#9a5b00', on = !isPaused(), g = gate();
-        const sec = document.createElement('div'); sec.className = 'ccm-sec-pause';
-        sec.style.cssText = 'margin-top:12px;padding-top:12px;border-top:1px solid ' + line;
-        const h = document.createElement('div'); h.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px';
-        const l = document.createElement('div'); l.style.cssText = 'display:flex;align-items:center;gap:8px';
-        l.append(toggle(d, on, false, v => setPaused(!v), '自動觸發'), '自動觸發');
-        const st = document.createElement('div'); st.className = 'ccm-status'; st.style.cssText = 'font-size:13px;line-height:18px;color:' + dim;
-        st.textContent = on ? '運作中' : '已暫停';
-        h.append(l, st); sec.append(h);
-        const sm = (txt, c) => { const x = document.createElement('div'); x.style.cssText = 'margin-top:6px;font-size:13px;line-height:18px;color:' + (c || dim); x.textContent = txt; return x; };
-        sec.append(sm(on ? '關掉後續做、交接、自動允許授權、補送、重置後繼續都會停著，打開後接著做；Tampermonkey 選單也能切換'
-                         : '所有自動動作都停著，打開後接著做；所有分頁、重新整理後都照舊，要你自己打開', on ? dim : warnC));
-        if (on && g === 'stale') sec.append(sm('這串最後一則超過 ' + CFG.STALE_DAYS + ' 天，腳本不自動；送出新訊息後恢復', warnC));
+    function pauseSection() {
+        const on = !isPaused(), g = gate();
+        const sec = uiDiv('ccm-ui-sec ccm-sec-pause');
+        sec.append(uiHead('自動觸發', on ? '運作中' : '已暫停', toggle(on, false, v => setPaused(!v), '自動觸發')));
+        sec.append(on ? uiSmall('總開關：關掉後續做、交接、自動允許授權、補送、重置後繼續都會停著，打開後接著做；Tampermonkey 選單也能切換')
+                      : uiSmall('所有自動動作都停著；每個分頁、重新整理後都維持暫停，要你自己打開', true));
+        if (on && g === 'stale') sec.append(uiSmall('這串最後一則超過 ' + CFG.STALE_DAYS + ' 天，腳本不自動；送出新訊息後恢復', true));
         return sec;
     }
-    function autoSections(d, dim, line) {
-        const o = opts(), L = state.last || {}, warnC = d ? '#ffd37a' : '#9a5b00';
-        const div = (css, txt) => { const x = document.createElement('div'); x.style.cssText = css || ''; if (txt != null) x.textContent = txt; return x; };
-        const small = (txt, c) => div('font-size:13px;line-height:18px;color:' + (c || dim), txt);
-        const head = (label, status, sw) => {
-            const h = div('display:flex;justify-content:space-between;align-items:center;gap:8px');
-            const l = div('display:flex;align-items:center;gap:8px'); if (sw) l.append(sw); l.append(label);
-            h.append(l, Object.assign(small(status), { className: 'ccm-status' })); return h;
-        };
+    function autoSections() {
+        const o = opts(), L = state.last || {};
         const out = [];
         // 自動續做
-        const s1 = div('margin-top:12px;padding-top:12px;border-top:1px solid ' + line); s1.className = 'ccm-sec-cont';
-        s1.append(head('自動續做', L.continuing ? '續做中・已自動 ' + (L.autoN || 0) + ' 次（上限 ' + CFG.CONT_MAX + '）' : '沒有在續做'));
-        s1.append(div('margin-top:10px', '停止門檻'), small('加上下一批的預估後超過就停；紅燈也照這條線。約 80% 就會被自動壓縮，停下後還要留歸檔交接的空間'));
-        const t = div('margin-top:8px'); t.append(seg(d, THR_OPTS.map(v => [v, Math.round(v * 100) + '%']), o.thr, v => setOpt('thr', v))); s1.append(t);
-        s1.append(div('margin-top:14px', '停下來時'), small('到門檻、連續自動 ' + CFG.CONT_MAX + ' 次都會停'));
-        const hi = o.thr >= 0.85;
-        const u = div('margin-top:8px'); u.append(seg(d, [['draft', '只記草稿'], ['archive', '先歸檔'], ['handoff', '歸檔交接']], effOnStop(o), v => setOpt('onStop', v), hi ? ['archive', 'handoff'] : null)); s1.append(u);
-        if (hi) s1.append(Object.assign(small('門檻 85% 時剩下的空間來不及歸檔，只能只記草稿', warnC), { style: 'margin-top:6px;font-size:13px;line-height:18px;color:' + warnC }));
+        const s1 = uiDiv('ccm-ui-sec ccm-sec-cont');
+        s1.append(uiHead('自動續做', L.continuing ? '續做中・已自動 ' + (L.autoN || 0) + ' 次（上限 ' + CFG.CONT_MAX + '）' : '沒有在續做'));
+        s1.append(uiSmall('Claude 一批做完寫〔續做〕時，用量夠就自動回「繼續」；只續做你已經同意的分批計畫'));
+        s1.append(uiDiv('ccm-ui-label', '停止門檻'), uiSmall('目前用量加上下一批的預估超過就停；黃燈、紅燈也照這條線。約 80% 會被自動壓縮，停下後還要留歸檔交接的空間'));
+        const t = uiDiv(''); t.style.marginTop = '8px'; t.append(seg(THR_OPTS.map(v => [v, Math.round(v * 100) + '%']), o.thr, v => setOpt('thr', v))); s1.append(t);
+        s1.append(uiDiv('ccm-ui-label', '停下來時'), uiSmall('到門檻、連續自動 ' + CFG.CONT_MAX + ' 次時，請 Claude 做到哪裡再停'));
+        const u = uiDiv(''); u.style.marginTop = '8px'; u.append(seg([['draft', '只記草稿'], ['archive', '先歸檔'], ['handoff', '歸檔交接']], effOnStop(o), v => setOpt('onStop', v))); s1.append(u);
         out.push(s1);
         // 自動交接
-        const s2 = div('margin-top:12px;padding-top:12px;border-top:1px solid ' + line); s2.className = 'ccm-sec-handoff';
+        const s2 = uiDiv('ccm-ui-sec ccm-sec-handoff');
         const n = load('ahn', 0), canH = effOnStop(o) === 'handoff';
         const st = !o.autoHandoff || !canH ? '沒有開啟' : '已自動交接 ' + n + ' 次';
-        s2.append(head('自動交接', st, toggle(d, o.autoHandoff && canH, !canH, v => setOpt('autoHandoff', v), '自動交接')));
-        s2.append(canH ? small('Claude 寫〔建議交接〕時自動請它交接；〔交接就緒〕不管開關都會自動開新串') : Object.assign(small('「停下來時」選「歸檔交接」才能自動交接', warnC), { style: 'margin-top:6px;font-size:13px;line-height:18px;color:' + warnC }));
-        // v0.9.0：手動強制換串（腳本沒認到〔交接就緒〕時的退路）
-        const fb = document.createElement('button'); fb.type = 'button'; fb.textContent = '強制換串'; fb.className = 'ccm-force';
-        fb.style.cssText = 'margin-top:10px;height:28px;padding:0 12px;border-radius:9px;font:inherit;font-size:13px;cursor:pointer;background:' + (d ? 'rgba(255,255,255,.07)' : 'rgba(0,0,0,.05)') + ';border:1px solid ' + (d ? 'rgba(255,255,255,.10)' : 'rgba(0,0,0,.08)') + ';color:inherit';
-        fb.addEventListener('click', e => { e.stopPropagation(); forceHandover(); });
-        s2.append(fb, Object.assign(small('先複製開場白再按：照交接流程開新對話串（會先確認）'), { style: 'margin-top:6px;font-size:13px;line-height:18px;color:' + dim }));
-        if (state.forceMsg) s2.append(Object.assign(small(state.forceMsg, warnC), { style: 'margin-top:6px;font-size:13px;line-height:18px;color:' + warnC }));
+        s2.append(uiHead('自動交接', st, toggle(o.autoHandoff && canH, !canH, v => setOpt('autoHandoff', v), '自動交接')));
+        s2.append(canH ? uiSmall('Claude 寫〔建議交接〕或自動續做停下時，自動請它歸檔交接；〔交接就緒〕出來後不管開關都會自動開新串')
+                       : uiSmall('「停下來時」選「歸檔交接」才能自動交接', true));
+        // v0.9.0：手動強制換串（Claude 寫不了〔交接就緒〕時的退路）
+        const fr = uiDiv('ccm-ui-row');
+        fr.append(uiBtn('強制換串', 'ccm-force', forceHandover));
+        s2.append(fr, uiSmall('Claude 寫不了交接時的退路：先自己複製開場白再按，不經過 Claude 直接開新對話串（會先確認）'));
+        if (state.forceMsg) s2.append(uiSmall(state.forceMsg, true));
         out.push(s2);
         // 自動允許授權
-        const s3 = div('margin-top:12px;padding-top:12px;border-top:1px solid ' + line); s3.className = 'ccm-sec-allow';
+        const s3 = uiDiv('ccm-ui-sec ccm-sec-allow');
         const cid = (location.pathname.match(CHAT_RE) || [])[1] || '';
         const logs = load('allowlog:' + cid, []);
-        s3.append(head('自動允許授權', '本串已代按 ' + logs.length + ' 次', toggle(d, o.autoAllow, false, v => setOpt('autoAllow', v), '自動允許授權')));
+        s3.append(uiHead('自動允許授權', '本串已代按 ' + logs.length + ' 次', toggle(o.autoAllow, false, v => setOpt('autoAllow', v), '自動允許授權')));
+        s3.append(uiSmall('授權卡出現時，自動送卡片上的快捷鍵（有「一律允許此網站」就用它）；要你在對話裡親口同意的授權，腳本處理不了'));
         if (logs.length) {
-            const lst = div('margin-top:6px;font-size:13px;line-height:20px');
-            (panel.__allLogs ? logs.slice().reverse() : logs.slice(-3).reverse()).forEach(x => lst.append(div('', x.time + ' ' + x.what)));
+            const lst = uiDiv('ccm-ui-small');
+            (panel.__allLogs ? logs.slice().reverse() : logs.slice(-3).reverse()).forEach(x => lst.append(uiDiv('', x.time + ' ' + x.what)));
             s3.append(lst);
             if (logs.length > 3) {
-                const more = document.createElement('button'); more.type = 'button'; more.textContent = panel.__allLogs ? '只顯示最近 3 筆' : '顯示全部';
-                more.style.cssText = 'margin-top:4px;padding:0;border:0;background:none;font:inherit;font-size:13px;color:' + dim + ';text-decoration:underline;cursor:pointer';
+                const more = document.createElement('button'); more.type = 'button'; more.className = 'ccm-ui-link'; more.textContent = panel.__allLogs ? '只顯示最近 3 筆' : '顯示全部';
                 more.addEventListener('click', e => { e.stopPropagation(); panel.__allLogs = !panel.__allLogs; renderPanel(); });
                 s3.append(more);
             }
         }
-        s3.append(small('授權卡出現時，自動送卡片上的快捷鍵（有「一律允許」就用它）；需要你在對話裡親口同意的授權，腳本處理不了'));
         out.push(s3);
         // 額度冷卻（v0.7.0：翻頁鐘併入＋重置後補送）
-        const s4 = div('margin-top:12px;padding-top:12px;border-top:1px solid ' + line); s4.className = 'ccm-sec-cool';
+        const s4 = uiDiv('ccm-ui-sec ccm-sec-cool');
         const pd = load('pend:' + cid, null), C = TOOLS.cooldown, rs = C ? C.resetAt() : 0;
         const hm = ep => { const x = new Date(ep * 1000); return (x.getMonth() + 1) + '/' + x.getDate() + ' ' + String(x.getHours()).padStart(2, '0') + ':' + String(x.getMinutes()).padStart(2, '0'); };
         const st4 = !pd ? '沒有待補送' : !o.autoResend ? '有 1 則沒送出（補送已關）' : rs * 1000 > Date.now() ? '待補送・' + hm(rs) + ' 後送' : '待補送・等額度恢復';
-        s4.append(head('重置後補送', st4, toggle(d, o.autoResend, false, v => setOpt('autoResend', v), '額度重置後補送')));
-        s4.append(small('額度用完時腳本自動送的訊息（〔自動〕、/context、交接請求）送不出去，等額度重置後再送一次；對話已經往下走就不送'));
-        if (pd) s4.append(Object.assign(small('沒送出：' + pd.text.split('\n')[0].slice(0, 40)), { style: 'margin-top:6px;font-size:13px;line-height:18px;color:' + dim }));
-        if (state.resendLog) s4.append(Object.assign(small(state.resendLog.msg.slice(0, 50)), { style: 'margin-top:6px;font-size:13px;line-height:18px;color:' + dim }));
-        if (state.blockedNote && state.blockedNote.cid === cid) s4.append(Object.assign(small('訊息送出後才被擋住、沒有回覆：重置後請自己按重試', warnC), { style: 'margin-top:6px;font-size:13px;line-height:18px;color:' + warnC }));
-        const ob = document.createElement('button'); ob.type = 'button'; ob.textContent = '開啟倒數'; ob.className = 'ccm-cool-open';
-        ob.style.cssText = 'margin-top:10px;width:73px;height:28px;padding:0;border-radius:9px;font:inherit;font-size:13px;cursor:pointer;background:' + (d ? 'rgba(255,255,255,.07)' : 'rgba(0,0,0,.05)') + ';border:1px solid ' + (d ? 'rgba(255,255,255,.10)' : 'rgba(0,0,0,.08)') + ';color:inherit';
-        ob.addEventListener('click', e => { e.stopPropagation(); if (C) C.open().then(m => { state.coolMsg = m || ''; renderPanel(); }); });
-        s4.append(ob);
-        if (state.coolMsg) s4.append(Object.assign(small(state.coolMsg, warnC), { style: 'margin-top:6px;font-size:13px;line-height:18px;color:' + warnC }));
+        s4.append(uiHead('重置後補送', st4, toggle(o.autoResend, false, v => setOpt('autoResend', v), '額度重置後補送')));
+        s4.append(uiSmall('額度用完時腳本自動送的訊息（〔自動〕、/context、交接請求）送不出去，等額度重置後再送一次；對話已經往下走就不送。被額度切斷的那一輪，重置後也會自動接著做'));
+        if (pd) s4.append(uiSmall('沒送出：' + pd.text.split('\n')[0].slice(0, 40)));
+        if (state.resendLog) s4.append(uiSmall(state.resendLog.msg.slice(0, 50)));
+        if (state.blockedNote && state.blockedNote.cid === cid) s4.append(uiSmall('訊息送出後才被擋住、沒有回覆：重置後請自己按重試', true));
+        const or = uiDiv('ccm-ui-row');
+        or.append(uiBtn('開啟倒數', 'ccm-cool-open', () => { if (C) C.open().then(m => { state.coolMsg = m || ''; renderPanel(); }); }));
+        or.append(uiDiv('ccm-ui-small', '額度重置倒數'));
+        or.lastChild.style.marginTop = '0';
+        s4.append(or);
+        if (state.coolMsg) s4.append(uiSmall(state.coolMsg, true));
         out.push(s4);
         return out;
     }
@@ -1991,7 +2025,7 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
     b.type = 'button';
     b.className = 'cho-btn';
     b.setAttribute('aria-label', '交接對話串');
-    b.title = '把剪貼簿的交接文字開成同一個 Project 的新對話串';
+    b.title = HO_TIP.normal; // v0.14.2：提示依狀態換（refreshLabel）；舊的「剪貼簿」是 v0.3.0 前的做法
     b.textContent = '交接';
     // 字級、行高照頁首既有元件（03 第⑮節：14px／行高 20）；字型與字色跟頁首走
     b.style.fontSize = '14px'; b.style.lineHeight = '20px'; b.style.fontFamily = 'inherit'; b.style.color = 'inherit';
@@ -2018,6 +2052,12 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
     placeBtn(b, more);
   }
   // 順序固定 ⋯ → 用量 → 交接：用量標籤緊接在 ⋯ 後面時排在它後面，否則排在 ⋯ 後面（用量那邊自己會擺回 ⋯ 正後方）
+  const HO_TIP = {
+    normal: '請 Claude 歸檔並寫交接，寫好後自動開同一個 Project 的新對話串',
+    waiting: '已請 Claude 準備交接，寫好〔交接就緒〕後會自動開新對話串',
+    ready: '用 Claude 寫好的開場白開同一個 Project 的新對話串',
+    running: '正在開新對話串',
+  };
   function placeBtn(b, more) {
     const meter = more.nextElementSibling;
     const anchor = meter && meter !== b && meter.classList.contains('ccm-meter') ? meter : more;
@@ -2057,6 +2097,8 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
     const waiting = !!(M && M.isWaiting());
     const sug = !!(M && M.state.last && M.state.last.switchWorth); // Claude 寫了〔建議交接〕（v0.4.0）
     const label = running ? '交接中…' : ready ? '可以交接了' : waiting ? '交接準備中…' : sug ? '建議交接' : '交接';
+    const tip = running ? HO_TIP.running : ready ? HO_TIP.ready : waiting ? HO_TIP.waiting : HO_TIP.normal;
+    if (b.title !== tip) b.title = tip;
     const spans = [...b.querySelectorAll('span')].filter((x) => !x.children.length && x.textContent.trim());
     const tgt = spans.length ? spans[spans.length - 1] : b;
     if (tgt.textContent !== label) tgt.textContent = label;

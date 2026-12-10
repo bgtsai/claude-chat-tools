@@ -23,7 +23,7 @@ with sync_playwright() as p:
     for theme in ('light','dark'):
      D=theme=='dark';th='深色' if D else '淺色'
      for used,lv,dot in [(300000,'一般',None),(580000,'黃燈',None),(700000,'紅燈',None)]:
-        b=getattr(p,name).launch();pg=b.new_context().new_page()
+        b=getattr(p,name).launch();pg=b.new_context(viewport={'width':1200,'height':1000}).new_page()
         pg.goto(BASE+'/mode/x');post('/x',T(('human','做'),('assistant','好')));post('/sess',SESS(used))
         if D: pg.add_init_script(DARK)
         pg.add_init_script(SRC);pg.goto(BASE+'/chat/'+CID+'?hdr=new');pg.wait_for_timeout(4500)
@@ -43,6 +43,15 @@ with sync_playwright() as p:
             pg.wait_for_timeout(1500)
             chk(th+'：被重排成 交接→⋯ 後自己擺回',pg.evaluate(ORDER)=='⋯→用量→交接',pg.evaluate(ORDER))
             pg.screenshot(path='/tmp/look_%s_%s.png'%(name,theme),clip={'x':0,'y':0,'width':700,'height':60})
+            chk(th+'：交接鈕提示不再提剪貼簿',pg.evaluate("document.querySelector('.cho-btn').title").startswith('請 Claude 歸檔並寫交接'),pg.evaluate("document.querySelector('.cho-btn').title"))
+            pg.click('#ccm-badge');pg.wait_for_timeout(400)
+            P=pg.evaluate("(()=>{const p=document.querySelector('.ccm-panel');const cs=getComputedStyle(p);const bs=[...p.querySelectorAll('.ccm-calib,.ccm-force,.ccm-cool-open')].map(b=>{const c=getComputedStyle(b);return [b.className.split(' ')[0],c.backgroundColor,c.height,c.borderTopLeftRadius,c.fontSize,c.borderTopWidth].join('|')});const sw=[...p.querySelectorAll('[role=switch]')].map(x=>x.className);return {bg:cs.backgroundColor,rad:cs.borderTopLeftRadius,bs,sw,inl:[...p.querySelectorAll('button')].filter(b=>/background/.test(b.getAttribute('style')||'')).length,txt:p.innerText}})()")
+            chk(th+'：面板底色＝Claude 彈出選單、圓角 14',P['bg']==('rgb(48, 48, 48)' if D else 'rgb(255, 255, 255)') and P['rad']=='14px',[P['bg'],P['rad']])
+            chk(th+'：校正、強制換串、開啟倒數同一套樣式',len(P['bs'])==3 and len(set(x.split('|',1)[1] for x in P['bs']))==1,P['bs'])
+            chk(th+'：面板裡的按鈕都沒有 inline 底色（全走共用樣式表）',P['inl']==0 and all(c=='ccm-ui-sw' for c in P['sw']),[P['inl'],P['sw']])
+            chk(th+'：過時字樣已拿掉',('85%' not in P['txt']) and ('來不及歸檔' not in P['txt']),P['txt'][:80])
+            pg.screenshot(path='/tmp/panel_%s_%s.png'%(name,theme),clip={'x':0,'y':0,'width':420,'height':900})
+            pg.keyboard.press('Escape');pg.wait_for_timeout(200)
         else:
             chk(th+lv+'：外框染成狀態色、底色不染',L['bw']=='1px' and L['bc'] not in (TR,'rgba(255, 255, 255, 0.12)') and L['bg']==('rgb(25, 25, 25)' if D else 'rgb(255, 255, 255)'),L)
             pg.screenshot(path='/tmp/look_%s_%s_%s.png'%(name,theme,lv),clip={'x':0,'y':0,'width':700,'height':60})
