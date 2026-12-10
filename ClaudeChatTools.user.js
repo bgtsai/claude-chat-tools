@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Claude 對話工具
 // @namespace    https://github.com/bgtsai/claude-chat-tools
-// @version      0.14.5
+// @version      0.15.0
 // @description  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）。合併自 claude-context-meter、claude-context-usage-grid、claude-chat-handover、cooldown-flipclock
 // @author       bgtsai
 // @match        https://claude.ai/*
@@ -19,7 +19,7 @@
 // 用量沿用舊前綴 ccm:（localStorage），舊設定不用搬；交接只用 sessionStorage，方格圖不存東西。
 (function () {
     'use strict';
-    const TOOLS_VERSION = '0.14.5';
+    const TOOLS_VERSION = '0.15.0';
     const TOOLS = {}; // 模組之間的介面：handover.run（交接模組）、meter（用量模組的 state 與設定）
     // v0.10.3：頁首（標題、⋯、Project 連結）集中在這裡找，兩個模組共用。
     // 2026-12-08 claude.ai 改版：沒有 [data-testid="session-title-split"] 了，頁首在 main 裡（外框有時是 toolbar「頁面工具」、有時是 banner）：
@@ -116,6 +116,7 @@
         isWaiting: () => { const a = load('await:' + curCid(), 0); return a === 'manual' || a === 'suggest'; },
         isDark: () => isDark(),   // v0.13.0：交接鈕的淡藍底分深淺色
         pill: (n, h, t) => pill(n, h, t), // v0.14.0：交接鈕跟用量標籤共用膠囊樣式
+        fixWidth: (n, ts, f) => fixWidth(n, ts, f),
         // 手動交接：代送請求，記下「等〔交接就緒〕」；成功回 true
         // kind：manual＝使用者按交接鈕；suggest＝Claude 寫了〔建議交接〕、自動交接開著。兩者〔交接就緒〕後都接著開新串
         requestHandoff: async (kind) => {
@@ -825,18 +826,18 @@
             el.setAttribute('role', 'button');
             // v0.13.0（mockup 2-A＋4-B）：狀態圓點＋文字；平常就是淡灰底（Claude 頁首按鈕滑鼠移上去的樣子），移上去再深一階
             const dot = document.createElement('span'); dot.className = 'ccm-dot';
-            dot.style.cssText = 'width:8px;height:8px;border-radius:50%;flex:0 0 auto';
+            // v0.15.0：span 當按鈕要能用鍵盤操作（Tab 到、Enter／空白鍵打開）——實測改寫時才發現原本 Tab 不到
+            el.tabIndex = 0;
+            el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); togglePanel(); } });
             const txt = document.createElement('span'); txt.className = 'ccm-txt';
             el.append(dot, txt);
-            el.addEventListener('mouseenter', () => { el.dataset.hov = '1'; paint(el.dataset.level || 'normal'); });
-            el.addEventListener('mouseleave', () => { el.dataset.hov = ''; paint(el.dataset.level || 'normal'); });
             el.addEventListener('click', e => { e.stopPropagation(); togglePanel(); });
         }
         if (more.nextElementSibling !== el) {
             const h = Math.round(more.getBoundingClientRect().height) || 28;
-            el.style.cssText = 'display:inline-flex;align-items:center;flex:0 0 auto;white-space:nowrap;box-sizing:border-box;'
-                + 'height:' + h + 'px;margin-left:8px;padding:0 10px;gap:6px;border-radius:8px;border:0;font-size:14px;line-height:20px;cursor:pointer;transition:background-color 120ms ease';
+            el.style.height = h + 'px'; // 跟 ⋯ 同高（量出來的版面值，不是樣式 token）
             more.after(el);
+            if (!el.__fw) { el.__fw = 1; if (document.fonts) document.fonts.ready.then(() => { el.__fwOK = 0; }); }
         }
         return true;
     }
@@ -844,6 +845,7 @@
         if (!document.body) return;
         const onChat = CHAT_RE.test(location.pathname);
         if (!onChat || !mount()) { if (el) el.style.display = 'none'; if (strip) renderStrip(null); closePanel(); return; }
+        if (!el.__fwOK) requestAnimationFrame(() => { if (el.style.display !== 'none') fixMeterWidth(); });
         const L = state.last;
         // v0.9.0：已交接的舊串（標題開頭 (old)）只是翻資料，百分比沒有意義：只寫「已交接」、淡色、沒有燈帶（使用者定，2026-12-02）
         if (isOldTitle()) {
@@ -869,21 +871,25 @@
     // v0.13.0 的「淡灰底、沒外框」在深色主題只比背景亮一點，看不出是按鈕（使用者 2026-12-10）。
     // hover：Claude 自己沒有，我們把各主題靠來顯眼的那一樣加強一階（淺色陰影加深、深色外框 24%＋疊 4% 白）。
     // 有狀態（tone）：外框換成狀態色 60%，底色不染——膠囊的底是辨識特徵；外框固定 1px，切換不跳動。
-    // v0.14.5：頁首兩顆也改成整顆浮起來，跟設定面板的按鈕同一套（使用者 2026-12-10）。
-    //   淺色＝白底＋細框（外框色 12% 黑，透明佔位改成實際的框）＋投影；深色＝底色疊 14% 白（rgb(25)→rgb(58)）＋頂端亮邊＋深投影。
-    const PILL = {
-        light: { bg: '#fff', bgHov: '#fff', bd: 'rgba(0,0,0,.12)', bdHov: 'rgba(0,0,0,.16)',
-                 sh: '0 1px 3px rgba(0,0,0,.14)', shHov: '0 2px 6px rgba(0,0,0,.18)' },
-        dark: { bg: 'rgb(58,58,58)', bgHov: 'rgb(71,71,71)', bd: 'rgba(255,255,255,.06)', bdHov: 'rgba(255,255,255,.10)',
-                sh: 'inset 0 1px 0 rgba(255,255,255,.10), 0 1px 2px rgba(0,0,0,.45), 0 2px 6px rgba(0,0,0,.35)',
-                shHov: 'inset 0 1px 0 rgba(255,255,255,.12), 0 2px 4px rgba(0,0,0,.5), 0 4px 10px rgba(0,0,0,.4)' },
-    };
-    const TONE = { warn: ['#c98a00', '#e0a92a'], high: ['#c8372d', '#e5584d'], sug: ['#2f6fdb', '#5b8ff0'] }; // [淺色, 深色]
-    function pill(node, hov, tone) {
-        const dark = isDark(), P = PILL[dark ? 'dark' : 'light'], t = TONE[tone];
-        node.style.background = hov ? P.bgHov : P.bg;
-        node.style.border = '1px solid ' + (t ? 'color-mix(in srgb, ' + t[dark ? 1 : 0] + ' 60%, transparent)' : hov ? P.bdHov : P.bd);
-        node.style.boxShadow = hov ? P.shHov : P.sh;
+    // v0.15.0：頁首元件的寬度一開始就固定成「會出現的最長文字」的寬度，內容變了也不跳（使用者 2026-12-10：視覺穩定）。
+    // 寬度是量出來的版面值（跟字型有關），不是樣式 token；字型晚載入時再量一次。
+    function fixWidth(node, texts, setText) {
+        if (!node.isConnected) return false;
+        const keep = node.style.minWidth; node.style.minWidth = '0';
+        const cur = node.__fwText; let w = 0;
+        for (const t of texts) { setText(t); w = Math.max(w, node.getBoundingClientRect().width); }
+        setText(cur == null ? texts[0] : cur);
+        node.style.minWidth = w ? Math.ceil(w) + 'px' : keep;
+        node.style.justifyContent = 'center';
+        return w > 0; // 還沒顯示（display:none）時量到 0：不算數，之後再量（改寫實測踩到）
+    }
+    // v0.15.0：頁首兩顆只套 class（.ccm-ui .ccm-pill .ccm-raised）與 data-tone，顏色都在 UI_CSS
+    function pill(node, _hov, tone) {
+        ensureUiCss();
+        node.classList.add('ccm-ui', 'ccm-pill', 'ccm-raised');
+        node.classList.toggle('ccm-dark', isDark());
+        const t = tone === 'normal' ? '' : (tone || '');
+        if (node.dataset.tone !== t) node.dataset.tone = t;
     }
     const man = n => (n / 1e4).toFixed(1).replace(/\.0$/, '') + ' 萬';
     function onEsc(e) { if (e.key === 'Escape' && panel) { e.preventDefault(); e.stopPropagation(); closePanel(); } }
@@ -897,51 +903,88 @@
     // ── v0.14.2：面板的共用樣式（一份樣式表，面板裡的元件一律套 class，不再各自寫 inline 顏色）──
     // 顏色直接用 claude.ai 自己的設計變數（--cds-*），跟著網站主題走；括號裡是 2026-12-10 從使用者存的頁面量到的值，
     // 變數不存在時才用（.ccm-dark＝深色那一組）。外框圓角、陰影照 claude.ai 帳號選單（彈出選單）。
+    // v0.15.0：整支腳本的介面照 03 第㉔節「設計系統」改寫——
+    //   token（--ccm-*）→ 元件 class → 畫面只套 class。顏色、間距、字級只出現在這裡；深淺色只換 token 值（.ccm-dark）。
+    //   頁首兩顆（.ccm-pill）與面板（.ccm-panel）共用同一組 token 與「浮起來」元件（.ccm-raised），不再一份 JS 常數、一份 CSS。
+    //   掛在 claude.ai 上：token 先接網站的設計變數（--cds-*），括號裡是 2026-12-10 從使用者存檔量到的值當備援。
     const UI_CSS = `
-.ccm-panel{--ccm-bg:var(--cds-surface-popover,#fff);--ccm-fg:var(--cds-text-primary,rgba(0,0,0,.9));--ccm-dim:var(--cds-text-secondary,rgba(0,0,0,.6));
- --ccm-line:rgba(0,0,0,.1);--ccm-fill:var(--cds-fill-secondary,rgba(0,0,0,.05));--ccm-fill-hov:var(--cds-fill-secondary-hover,rgba(0,0,0,.075));
- --ccm-track:var(--cds-fill-ghost-hover,rgba(0,0,0,.05));--ccm-accent:var(--cds-fill-accent,#257de0);--ccm-on-accent:var(--cds-on-accent,#fff);
- --ccm-warn:#9a5b00;--ccm-off:rgba(0,0,0,.25);
- box-sizing:border-box;border-radius:14px;background:var(--ccm-bg);color:var(--ccm-fg);
- box-shadow:0 0 0 1px rgba(0,0,0,.08),0 8px 24px rgba(0,0,0,.12),0 2px 6px rgba(0,0,0,.08);font-size:14px;line-height:20px}
-.ccm-panel.ccm-dark{--ccm-bg:var(--cds-surface-popover,#303030);--ccm-fg:var(--cds-text-primary,rgba(255,255,255,.93));--ccm-dim:var(--cds-text-secondary,rgba(255,255,255,.57));
- --ccm-line:rgba(255,255,255,.1);--ccm-fill:var(--cds-fill-secondary,rgba(255,255,255,.15));--ccm-fill-hov:var(--cds-fill-secondary-hover,rgba(255,255,255,.22));
- --ccm-track:var(--cds-fill-ghost-hover,rgba(255,255,255,.075));--ccm-warn:#ffd37a;--ccm-off:rgba(255,255,255,.25);
- box-shadow:inset 0 0 0 1px rgba(255,255,255,.04),0 8px 24px rgba(0,0,0,.32),0 2px 6px rgba(0,0,0,.2)}
-.ccm-panel .ccm-ui-sec{margin-top:12px;padding-top:12px;border-top:1px solid var(--ccm-line)}
-.ccm-panel .ccm-ui-basis{margin-top:8px;padding-top:8px;border-top:1px solid var(--ccm-line);color:var(--ccm-dim)}
-.ccm-panel .ccm-ui-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
-.ccm-panel .ccm-ui-head>div:first-child{display:flex;align-items:center;gap:8px}
-.ccm-panel .ccm-ui-small{margin-top:6px;font-size:13px;line-height:18px;color:var(--ccm-dim)}
-.ccm-panel .ccm-ui-head .ccm-ui-small{margin-top:0}
+.ccm-ui{
+ --ccm-s1:4px;--ccm-s2:8px;--ccm-s3:12px;--ccm-s4:16px;
+ --ccm-fs:14px;--ccm-lh:20px;--ccm-fs-sm:13px;--ccm-lh-sm:18px;--ccm-h:28px;--ccm-r:8px;
+ --ccm-col:73px; /* 面板柵格：內容寬 316＝4 欄 × 73＋3 × 間距 8（03 第㉒節；分段選項的 4 格也是這個） */
+ --ccm-base:var(--cds-bg-000,#fff);--ccm-bg:var(--cds-surface-popover,#fff);
+ --ccm-fg:var(--cds-text-primary,rgba(0,0,0,.9));--ccm-dim:var(--cds-text-secondary,rgba(0,0,0,.6));--ccm-line:rgba(0,0,0,.1);
+ --ccm-track:var(--cds-fill-ghost-hover,rgba(0,0,0,.05));--ccm-accent:var(--cds-fill-accent,#257de0);--ccm-off:rgba(0,0,0,.25);
+ --ccm-warn:#9a5b00;--ccm-focus:var(--cds-fill-accent,#257de0);
+ --ccm-lift:transparent;--ccm-lift-hov:transparent;--ccm-lift-press:rgba(0,0,0,.05);
+ --ccm-raise-bd:rgba(0,0,0,.12);--ccm-raise-bd-hov:rgba(0,0,0,.16);
+ --ccm-raise-sh:0 1px 3px rgba(0,0,0,.14);--ccm-raise-sh-hov:0 2px 6px rgba(0,0,0,.18);--ccm-raise-sh-press:none;
+ --ccm-tone-ok:#2e9e6b;--ccm-tone-old:#a3a29d;
+ --ccm-tone-warn:#c98a00;--ccm-tone-warn-fg:#7a4f00;--ccm-tone-high:#c8372d;--ccm-tone-high-fg:#9b1c1c;--ccm-tone-sug:#2f6fdb;--ccm-tone-sug-fg:#1e4fa6}
+.ccm-ui.ccm-dark{
+ --ccm-base:rgb(25,25,25);--ccm-bg:var(--cds-surface-popover,#303030);
+ --ccm-fg:var(--cds-text-primary,rgba(255,255,255,.93));--ccm-dim:var(--cds-text-secondary,rgba(255,255,255,.57));--ccm-line:rgba(255,255,255,.1);
+ --ccm-track:rgba(0,0,0,.25);--ccm-off:rgba(255,255,255,.25);--ccm-warn:#ffd37a;--ccm-focus:#6aabf1;
+ --ccm-lift:rgba(255,255,255,.14);--ccm-lift-hov:rgba(255,255,255,.20);--ccm-lift-press:rgba(255,255,255,.10);
+ --ccm-raise-bd:rgba(255,255,255,.06);--ccm-raise-bd-hov:rgba(255,255,255,.10);
+ --ccm-raise-sh:inset 0 1px 0 rgba(255,255,255,.10),0 1px 2px rgba(0,0,0,.45),0 2px 6px rgba(0,0,0,.35);
+ --ccm-raise-sh-hov:inset 0 1px 0 rgba(255,255,255,.12),0 2px 4px rgba(0,0,0,.5),0 4px 10px rgba(0,0,0,.4);--ccm-raise-sh-press:0 1px 1px rgba(0,0,0,.4);
+ --ccm-tone-ok:#4cc38a;--ccm-tone-old:#8a8a86;
+ --ccm-tone-warn:#e0a92a;--ccm-tone-warn-fg:#ffd37a;--ccm-tone-high:#e5584d;--ccm-tone-high-fg:#ffb3b3;--ccm-tone-sug:#5b8ff0;--ccm-tone-sug-fg:#a9c6ff}
+/* 元件：浮起來（按鈕、頁首膠囊、分段選項的選中格共用）。外框固定 1px，狀態只換外框色，尺寸不跳 */
+.ccm-raised{box-sizing:border-box;border:1px solid var(--ccm-raise-bd);background:linear-gradient(var(--ccm-lift),var(--ccm-lift)),var(--ccm-base);box-shadow:var(--ccm-raise-sh);transition:box-shadow .12s,background .12s,border-color .12s}
+.ccm-raised:hover{border-color:var(--ccm-raise-bd-hov);background:linear-gradient(var(--ccm-lift-hov),var(--ccm-lift-hov)),var(--ccm-base);box-shadow:var(--ccm-raise-sh-hov)}
+.ccm-raised:active{background:linear-gradient(var(--ccm-lift-press),var(--ccm-lift-press)),var(--ccm-base);box-shadow:var(--ccm-raise-sh-press)}
+/* 焦點：鍵盤移動時看得到（03 第⑮節），滑鼠點不出現 */
+.ccm-ui :focus-visible,.ccm-ui:focus-visible{outline:2px solid var(--ccm-focus);outline-offset:2px}
+/* 頁首膠囊 */
+.ccm-pill{display:inline-flex;align-items:center;flex:0 0 auto;gap:6px;height:var(--ccm-h);margin-left:var(--ccm-s2);padding:0 10px;border-radius:var(--ccm-r);
+ font:inherit;font-size:var(--ccm-fs);line-height:var(--ccm-lh);white-space:nowrap;cursor:pointer;color:var(--ccm-fg)}
+.ccm-pill[data-tone="warn"]{border-color:color-mix(in srgb,var(--ccm-tone-warn) 60%,transparent);color:var(--ccm-tone-warn-fg)}
+.ccm-pill[data-tone="high"]{border-color:color-mix(in srgb,var(--ccm-tone-high) 60%,transparent);color:var(--ccm-tone-high-fg)}
+.ccm-pill[data-tone="sug"]{border-color:color-mix(in srgb,var(--ccm-tone-sug) 60%,transparent);color:var(--ccm-tone-sug-fg)}
+.ccm-pill[data-tone="old"]{color:var(--ccm-dim)}
+.ccm-pill .ccm-txt{font-variant-numeric:tabular-nums}
+.ccm-pill .ccm-dot{width:8px;height:8px;border-radius:50%;flex:0 0 auto;background:var(--ccm-tone-ok)}
+.ccm-pill[data-tone="warn"] .ccm-dot{background:var(--ccm-tone-warn)}
+.ccm-pill[data-tone="high"] .ccm-dot{background:var(--ccm-tone-high)}
+.ccm-pill[data-tone="sug"] .ccm-dot{background:var(--ccm-tone-sug)}
+.ccm-pill[data-tone="old"] .ccm-dot{background:var(--ccm-tone-old)}
+/* 面板 */
+/* 面板裡浮起來元件的底＝面板底。寫成 .ccm-ui.ccm-panel(.ccm-dark)：只寫 .ccm-panel 會被較具體的 .ccm-ui.ccm-dark 蓋掉（改寫實測踩到） */
+.ccm-ui.ccm-panel,.ccm-ui.ccm-panel.ccm-dark{--ccm-base:var(--ccm-bg)}
+.ccm-panel{box-sizing:border-box;border-radius:14px;background:var(--ccm-bg);color:var(--ccm-fg);padding:var(--ccm-s3) 14px;
+ box-shadow:0 0 0 1px rgba(0,0,0,.08),0 8px 24px rgba(0,0,0,.12),0 2px 6px rgba(0,0,0,.08);font-size:var(--ccm-fs);line-height:var(--ccm-lh)}
+.ccm-panel.ccm-dark{box-shadow:inset 0 0 0 1px rgba(255,255,255,.04),0 8px 24px rgba(0,0,0,.32),0 2px 6px rgba(0,0,0,.2)}
+.ccm-panel .ccm-ui-sec{margin-top:var(--ccm-s3);padding-top:var(--ccm-s3);border-top:1px solid var(--ccm-line)}
+.ccm-panel .ccm-ui-basis{margin-top:var(--ccm-s2);padding-top:var(--ccm-s2);border-top:1px solid var(--ccm-line);color:var(--ccm-dim)}
+.ccm-panel .ccm-ui-head{display:flex;justify-content:space-between;align-items:center;gap:var(--ccm-s2)}
+.ccm-panel .ccm-ui-head>div:first-child{display:flex;align-items:center;gap:var(--ccm-s2)}
+.ccm-panel .ccm-ui-small{margin-top:6px;font-size:var(--ccm-fs-sm);line-height:var(--ccm-lh-sm);color:var(--ccm-dim)}
+.ccm-panel .ccm-ui-head .ccm-ui-small,.ccm-panel .ccm-ui-row .ccm-ui-small{margin-top:0}
 .ccm-panel .ccm-ui-dim{color:var(--ccm-dim)}
 .ccm-panel .ccm-ui-warn{color:var(--ccm-warn)}
-.ccm-panel .ccm-ui-label{margin-top:12px}
-/* v0.14.4：按鈕要整顆浮起來，不跟面板同一平面（使用者 2026-12-10）。跟分段選項的選中格同一套語言：
-   淺色＝白底＋細框＋投影；深色＝疊 14% 白＋頂端亮邊＋較深投影。移上去投影加深、按下去投影收掉 */
-.ccm-panel .ccm-ui-btn{box-sizing:border-box;height:28px;padding:0 12px;border:0;border-radius:8px;font:inherit;font-size:14px;line-height:20px;color:inherit;cursor:pointer;white-space:nowrap;
- background:var(--ccm-bg);box-shadow:0 0 0 1px rgba(0,0,0,.12),0 1px 3px rgba(0,0,0,.14);transition:box-shadow .12s,background-color .12s}
-.ccm-panel .ccm-ui-btn:hover{box-shadow:0 0 0 1px rgba(0,0,0,.16),0 2px 6px rgba(0,0,0,.18)}
-.ccm-panel .ccm-ui-btn:active{box-shadow:0 0 0 1px rgba(0,0,0,.16);background:var(--ccm-fill)}
-.ccm-panel.ccm-dark .ccm-ui-btn{background:linear-gradient(rgba(255,255,255,.14),rgba(255,255,255,.14)),var(--ccm-bg);box-shadow:inset 0 1px 0 rgba(255,255,255,.10),0 1px 2px rgba(0,0,0,.45),0 2px 6px rgba(0,0,0,.35)}
-.ccm-panel.ccm-dark .ccm-ui-btn:hover{background:linear-gradient(rgba(255,255,255,.20),rgba(255,255,255,.20)),var(--ccm-bg);box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 2px 4px rgba(0,0,0,.5),0 4px 10px rgba(0,0,0,.4)}
-.ccm-panel.ccm-dark .ccm-ui-btn:active{background:linear-gradient(rgba(255,255,255,.10),rgba(255,255,255,.10)),var(--ccm-bg);box-shadow:0 1px 1px rgba(0,0,0,.4)}
-.ccm-panel .ccm-ui-btn[aria-disabled="true"],.ccm-panel .ccm-ui-btn[aria-disabled="true"]:hover,.ccm-panel .ccm-ui-btn[aria-disabled="true"]:active{opacity:.45;cursor:default;box-shadow:0 0 0 1px var(--ccm-line);background:var(--ccm-bg)}
+.ccm-panel .ccm-ui-label{margin-top:var(--ccm-s3)}
+.ccm-panel .ccm-ui-gap{margin-top:var(--ccm-s2)}
 .ccm-panel .ccm-ui-row{margin-top:10px;display:flex;align-items:center;gap:10px}
-.ccm-panel .ccm-ui-link{margin-top:4px;padding:0;border:0;background:none;font:inherit;font-size:13px;color:var(--ccm-dim);text-decoration:underline;cursor:pointer}
-.ccm-panel .ccm-seg{display:inline-flex;gap:16px;padding:3px;border-radius:12px;background:var(--ccm-track);border:1px solid var(--ccm-line)}
-.ccm-panel .ccm-seg>button{width:65px;height:28px;padding:0;border:0;border-radius:9px;font:inherit;font-size:13px;line-height:1;white-space:nowrap;cursor:pointer;background:none;color:var(--ccm-dim)}
+/* 按鈕寬度＝柵格 1 欄（73，四個字以內放得進；更長的字要改 2 欄 .ccm-ui-btn2）；文字置中（使用者 2026-12-10：校正跟其他按鈕大小不一） */
+.ccm-panel .ccm-ui-btn{width:var(--ccm-col);text-align:center;height:var(--ccm-h);padding:0;border-radius:var(--ccm-r);font:inherit;font-size:var(--ccm-fs);line-height:var(--ccm-lh);color:inherit;cursor:pointer;white-space:nowrap}
+.ccm-panel .ccm-ui-btn2{width:calc(var(--ccm-col) * 2 + var(--ccm-s2))}
+.ccm-panel .ccm-ui-btn[aria-disabled="true"]{opacity:.45;cursor:default;box-shadow:none;border-color:var(--ccm-line);background:var(--ccm-base)}
+.ccm-panel .ccm-ui-link{margin-top:var(--ccm-s1);padding:0;border:0;background:none;font:inherit;font-size:var(--ccm-fs-sm);color:var(--ccm-dim);text-decoration:underline;cursor:pointer}
+.ccm-panel .ccm-seg{display:inline-flex;gap:var(--ccm-s4);padding:3px;border-radius:12px;background:var(--ccm-track);border:1px solid var(--ccm-line)}
+/* 選中格的外觀來自 .ccm-raised；這裡的「沒底色、透明框」只給沒選中的格子，否則選擇器較具體會蓋掉 .ccm-raised（改寫實測踩到） */
+.ccm-panel .ccm-seg>button{box-sizing:border-box;width:65px;height:var(--ccm-h);padding:0;border-radius:9px;font:inherit;font-size:var(--ccm-fs-sm);line-height:1;white-space:nowrap;cursor:pointer;color:var(--ccm-dim)}
+.ccm-panel .ccm-seg>button:not(.ccm-raised){border:1px solid transparent;background:none}
 .ccm-panel .ccm-seg>button:hover{color:var(--ccm-fg)}
-.ccm-panel .ccm-seg>button[aria-pressed="true"]{background:var(--ccm-bg);color:var(--ccm-fg);box-shadow:0 0 0 1px var(--ccm-line),0 1px 3px rgba(0,0,0,.2);cursor:default}
-/* v0.14.3 深色：跟面板同色的選中格浮不起來（使用者 2026-12-10）。軌道往下壓（疊 25% 黑）、選中格往上抬（疊 14% 白＋頂端一條亮邊＋較深的投影） */
-.ccm-panel.ccm-dark .ccm-seg{background:rgba(0,0,0,.25);border-color:rgba(255,255,255,.06)}
-.ccm-panel.ccm-dark .ccm-seg>button[aria-pressed="true"]{background:linear-gradient(rgba(255,255,255,.14),rgba(255,255,255,.14)),var(--ccm-bg);box-shadow:inset 0 1px 0 rgba(255,255,255,.10),0 1px 2px rgba(0,0,0,.45),0 2px 6px rgba(0,0,0,.35)}
-.ccm-panel .ccm-seg>button[aria-disabled="true"]{opacity:.45;cursor:default;color:var(--ccm-dim)}
+.ccm-panel .ccm-seg>button[aria-pressed="true"]{color:var(--ccm-fg);cursor:default}
+.ccm-panel .ccm-seg>button[aria-disabled="true"]{opacity:.45;cursor:default}
 .ccm-panel .ccm-ui-sw{position:relative;flex:0 0 auto;width:36px;height:20px;padding:0;border:0;border-radius:10px;cursor:pointer;background:var(--ccm-off)}
 .ccm-panel .ccm-ui-sw[aria-checked="true"]{background:var(--ccm-accent)}
 .ccm-panel .ccm-ui-sw[aria-disabled="true"]{opacity:.45;cursor:default}
-.ccm-panel .ccm-ui-sw>span{position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:8px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25)}
+.ccm-panel .ccm-ui-sw>span{position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:8px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:left .12s}
 .ccm-panel .ccm-ui-sw[aria-checked="true"]>span{left:18px}
+@media (prefers-reduced-motion:reduce){.ccm-ui,.ccm-ui *{transition:none!important}}
 `;
     function ensureUiCss() {
         if (document.getElementById('ccm-ui-css')) return;
@@ -951,7 +994,7 @@
     function togglePanel() {
         if (panel) { closePanel(); return; }
         panel = document.createElement('div');
-        panel.className = 'ccm-panel';
+        panel.className = 'ccm-ui ccm-panel';
         ensureUiCss();
         document.body.append(panel);
         document.addEventListener('keydown', onEsc, true);      // 捕獲階段：一次只關最上層（03 第⑮節）
@@ -965,7 +1008,7 @@
         const r = el.getBoundingClientRect();
         const old = isOldTitle();
         panel.classList.toggle('ccm-dark', d); // 顏色都在 UI_CSS
-        panel.style.cssText = 'position:fixed;z-index:2147483646;width:344px;padding:12px 14px;'
+        panel.style.cssText = 'position:fixed;z-index:2147483646;width:344px;'
             + 'left:' + Math.round(r.left) + 'px;top:' + Math.round(r.bottom + 8) + 'px;max-height:calc(100vh - ' + Math.round(r.bottom + 24) + 'px);overflow:auto';
         const busy = state.autoPending || !!state.calibWait;
         const ed = document.querySelector(SEL.input);
@@ -976,7 +1019,7 @@
         if (old) { const n = row('這串已交接（標題開頭是 (old)），腳本在這裡不會自動做任何事；把 (old) 拿掉就恢復。', '', 'ccm-ui-dim'); n.className += ' ccm-old-note'; panel.replaceChildren(n); return; }
         if (L) {
             parts.push(row(man(L.C) + ' / ' + man(L.win) + '（' + Math.round(L.pct * 100) + '%）', 'font-weight:600'));
-            const j = document.createElement('div'); j.style.marginTop = '8px';
+            const j = document.createElement('div'); j.className = 'ccm-ui-gap';
             // v0.4.0：結論由 Claude 判斷（〔建議交接〕那一行）；回本輪數只是公式估計，留著當參考
             j.append('Claude 的建議：', Object.assign(document.createElement('b'), { textContent: L.switchWorth ? '建議換串' : '沒有建議' }));
             if (L.suggest) j.append(document.createElement('br'), L.suggest);
@@ -994,15 +1037,15 @@
             }
             parts.push(basis);
         } else parts.push(row(state.err ? '⚠ ' + state.err : '還沒有資料', '', 'ccm-ui-dim'));
-        if (L && state.err) parts.push(row('⚠ ' + state.err, 'margin-top:6px', 'ccm-ui-warn'));
+        if (L && state.err) parts.push(row('⚠ ' + state.err, '', 'ccm-ui-small ccm-ui-warn'));
         const act = row('', '', 'ccm-ui-row');
         const b = document.createElement('button');
-        b.type = 'button'; b.className = 'ccm-ui-btn ccm-calib';
+        b.type = 'button'; b.className = 'ccm-ui-btn ccm-raised ccm-calib';
         b.textContent = busy ? '校正中…' : '校正';
         b.title = '送 /context 量一次實際用量';
         const off = busy || typing;
         b.setAttribute('aria-disabled', off ? 'true' : 'false');
-        const why = row(typing && !busy ? '輸入框有字，先送出或清空' : (L && L.server && !busy ? '已每輪讀伺服器實際用量，通常不用校正' : ''), 'font-size:13px;line-height:18px', typing && !busy ? 'ccm-ui-warn' : 'ccm-ui-dim');
+        const why = row(typing && !busy ? '輸入框有字，先送出或清空' : (L && L.server && !busy ? '已每輪讀伺服器實際用量，通常不用校正' : ''), '', 'ccm-ui-small' + (typing && !busy ? ' ccm-ui-warn' : ''));
         why.className += ' ccm-why';
         b.addEventListener('click', () => {
             if (off) return;
@@ -1025,6 +1068,7 @@
             b.type = 'button'; b.textContent = label; b.dataset.v = String(v);
             const on = v === cur, off = disabled && disabled.includes(v);
             b.setAttribute('aria-pressed', on ? 'true' : 'false');
+            if (on) b.classList.add('ccm-raised'); // 選中格＝浮起來（跟按鈕同一個元件）
             if (off) b.setAttribute('aria-disabled', 'true');
             b.addEventListener('click', e => { e.stopPropagation(); if (!off && !on) onPick(v); });
             box.append(b);
@@ -1047,7 +1091,7 @@
         h.append(l, uiDiv('ccm-ui-small ccm-status', status)); return h;
     };
     const uiBtn = (txt, cls, onClick) => {
-        const b = document.createElement('button'); b.type = 'button'; b.className = 'ccm-ui-btn ' + cls; b.textContent = txt;
+        const b = document.createElement('button'); b.type = 'button'; b.className = 'ccm-ui-btn ccm-raised ' + cls; b.textContent = txt;
         b.addEventListener('click', e => { e.stopPropagation(); onClick(); }); return b;
     };
     // v0.9.0：自動觸發的總開關（跟 Tampermonkey 選單同一個狀態）。只關腳本自己動手的事，不用重新整理、不用停用腳本
@@ -1068,9 +1112,9 @@
         s1.append(uiHead('自動續做', L.continuing ? '續做中・已自動 ' + (L.autoN || 0) + ' 次（上限 ' + CFG.CONT_MAX + '）' : '沒有在續做'));
         s1.append(uiSmall('Claude 一批做完寫〔續做〕時，用量夠就自動回「繼續」；只續做你已經同意的分批計畫'));
         s1.append(uiDiv('ccm-ui-label', '停止門檻'), uiSmall('目前用量加上下一批的預估超過就停；黃燈、紅燈也照這條線。約 80% 會被自動壓縮，停下後還要留歸檔交接的空間'));
-        const t = uiDiv(''); t.style.marginTop = '8px'; t.append(seg(THR_OPTS.map(v => [v, Math.round(v * 100) + '%']), o.thr, v => setOpt('thr', v))); s1.append(t);
+        const t = uiDiv('ccm-ui-gap'); t.append(seg(THR_OPTS.map(v => [v, Math.round(v * 100) + '%']), o.thr, v => setOpt('thr', v))); s1.append(t);
         s1.append(uiDiv('ccm-ui-label', '停下來時'), uiSmall('到門檻、連續自動 ' + CFG.CONT_MAX + ' 次時，請 Claude 做到哪裡再停'));
-        const u = uiDiv(''); u.style.marginTop = '8px'; u.append(seg([['draft', '只記草稿'], ['archive', '先歸檔'], ['handoff', '歸檔交接']], effOnStop(o), v => setOpt('onStop', v))); s1.append(u);
+        const u = uiDiv('ccm-ui-gap'); u.append(seg([['draft', '只記草稿'], ['archive', '先歸檔'], ['handoff', '歸檔交接']], effOnStop(o), v => setOpt('onStop', v))); s1.append(u);
         out.push(s1);
         // 自動交接
         const s2 = uiDiv('ccm-ui-sec ccm-sec-handoff');
@@ -1115,7 +1159,6 @@
         const or = uiDiv('ccm-ui-row');
         or.append(uiBtn('開啟倒數', 'ccm-cool-open', () => { if (C) C.open().then(m => { state.coolMsg = m || ''; renderPanel(); }); }));
         or.append(uiDiv('ccm-ui-small', '額度重置倒數'));
-        or.lastChild.style.marginTop = '0';
         s4.append(or);
         if (state.coolMsg) s4.append(uiSmall(state.coolMsg, true));
         out.push(s4);
@@ -1184,27 +1227,21 @@
         } else b.style.cssText = lay + 'display:none';
         strip.style.opacity = '1';
     }
-    function setTxt(t) { const x = el.querySelector('.ccm-txt'); if (x) { if (x.textContent !== t) x.textContent = t; } else el.textContent = t; }
-    // v0.13.0（mockup 2-A＋4-B）：[底色, 移上去的底色, 字色, 圓點色]；一般＝淡灰底，有狀態＝淡淡的狀態底色
+    function setTxt(t) { el.__fwText = t; const x = el.querySelector('.ccm-txt'); if (x) { if (x.textContent !== t) x.textContent = t; } else el.textContent = t; }
+    // 固定寬度以「100%」「已交接」為準（數字用等寬數字）；後面接的「・建議換串」這類補充字會讓它變寬——見交接紀錄 v0.15.0
+    const METER_W = ['100%', '已交接', '—'];
+    function fixMeterWidth() { const x = el.querySelector('.ccm-txt'); if (fixWidth(el, METER_W, t => { x.textContent = t; })) el.__fwOK = 1; }
     function paint(level) {
-        // 依頁面底色判斷深淺（常駐介面跟網站一致：03 第①節）
-        const dark = isDark();
-        const C = {
-            normal: dark ? ['rgba(255,255,255,.08)', 'rgba(255,255,255,.14)', '#e8e8e8', '#4cc38a'] : ['rgba(0,0,0,.05)', 'rgba(0,0,0,.09)', '#3d3d3a', '#2e9e6b'],
-            old: dark ? ['rgba(255,255,255,.06)', 'rgba(255,255,255,.12)', '#a6a6a6', '#8a8a86'] : ['rgba(0,0,0,.04)', 'rgba(0,0,0,.08)', '#767676', '#a3a29d'], // 已交接：字淡一階
-            warn: dark ? ['#4a3a12', '#5a4716', '#ffd37a', '#e0a92a'] : ['#fdf3dc', '#f8e8c2', '#7a4f00', '#c98a00'],
-            high: dark ? ['#4a1d1d', '#5a2424', '#ffb3b3', '#e5584d'] : ['#fde8e6', '#f9d6d2', '#9b1c1c', '#c8372d'],
-            sug: dark ? ['#1d2f4f', '#243a60', '#a9c6ff', '#5b8ff0'] : ['#e6eefc', '#d6e3fa', '#1e4fa6', '#2f6fdb'],
-        }[level] || [];
         el.dataset.level = level;
-        el.style.color = C[2];
-        pill(el, !!el.dataset.hov, level); // v0.14.0：底色改膠囊，C[0]／C[1] 不再用；狀態改外框色
-        const d = el.querySelector('.ccm-dot'); if (d) d.style.background = C[3];
+        pill(el, false, level); // 字色、圓點色、外框色都由 data-tone 決定（UI_CSS）
     }
 
     // 換頁（單頁應用）時重新整理顯示
     let lastPath = '';
     state.pageAt = Date.now();
+    // v0.15.0：網站切換深淺色主題時，頁首兩顆與面板的 .ccm-dark 要跟上（改寫實測時發現：之前只在重算時才換）
+    let lastDark = null;
+    setInterval(() => { const dk = isDark(); if (dk !== lastDark) { lastDark = dk; if (el && el.isConnected) render(); const hb = document.querySelector('.cho-btn'); if (hb) hb.classList.toggle('ccm-dark', dk); renderPanel(); } }, 1000);
     setInterval(() => { if (location.pathname !== lastPath) { lastPath = location.pathname; state.last = null; state.pageAt = Date.now(); render(); if (CHAT_RE.test(lastPath)) scheduleRefresh(); } }, 1000);
     // ── 8. 送出時在訊息尾端附用量標記：[ctx 47%・47.2萬] ──
     // Claude 在 claude.ai 遠端工作階段看不到 hook、也送不了 /context；附在使用者訊息裡是它每輪唯一讀得到的地方（01 第⑫條）。
@@ -2041,30 +2078,20 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
     b.setAttribute('aria-label', '交接對話串');
     b.title = HO_TIP.normal; // v0.14.2：提示依狀態換（refreshLabel）；舊的「剪貼簿」是 v0.3.0 前的做法
     b.textContent = '交接';
-    // 字級、行高照頁首既有元件（03 第⑮節：14px／行高 20）；字型與字色跟頁首走
-    b.style.fontSize = '14px'; b.style.lineHeight = '20px'; b.style.fontFamily = 'inherit'; b.style.color = 'inherit';
-    b.style.marginLeft = '8px';
-    b.style.flex = '0 0 auto';
-    b.style.whiteSpace = 'nowrap';
-    // v0.13.0（mockup 3-A＋4-B，使用者定 2026-12-09）：沒有外框，平常就是淡灰底（Claude 頁首按鈕滑鼠移上去的樣子），移上去深一階；
-    // 顏色取文字色混出來，深淺色主題都通用
+    // v0.15.0：外觀全部由 UI_CSS 的 .ccm-pill／.ccm-raised 決定（跟用量標籤同一個元件），這裡只量高度
     paintBtn(b);
-    b.addEventListener('mouseenter', () => { b.dataset.hov = '1'; paintBtn(b); });
-    b.addEventListener('mouseleave', () => { b.dataset.hov = ''; paintBtn(b); });
-    b.style.borderRadius = '8px';
-    b.style.padding = '0 10px';
-    b.style.boxSizing = 'border-box';
-    b.style.display = 'inline-flex';
-    b.style.alignItems = 'center'; // 固定高度後文字要垂直置中
     const mh = more.getBoundingClientRect().height;
     if (mh) b.style.height = Math.round(mh) + 'px'; // 跟 ⌄ 同高
-    b.style.cursor = 'pointer';
     b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); onHandoverClick(); }, true);
     b.dataset.ready = '';
     // 用量標籤（browser-tools/claude-context-meter 的 .ccm-meter）也掛在 ⌄ 後面，順序固定為 ⌄ → 用量 → 交接；
     // 兩支腳本各自補插時才不會互換位置。
     placeBtn(b, more);
+    // v0.15.0：寬度固定成最長狀態文字的寬度，狀態換了按鈕不跳
+    const fw = () => { if (TOOLS.meter && TOOLS.meter.fixWidth) { b.__fwText = b.textContent; TOOLS.meter.fixWidth(b, HO_LABELS, t => { b.textContent = t; }); } };
+    requestAnimationFrame(fw); if (document.fonts) document.fonts.ready.then(fw);
   }
+  const HO_LABELS = ['交接', '建議交接', '交接準備中…', '可以交接了', '交接中…'];
   // 順序固定 ⋯ → 用量 → 交接：用量標籤緊接在 ⋯ 後面時排在它後面，否則排在 ⋯ 後面（用量那邊自己會擺回 ⋯ 正後方）
   const HO_TIP = {
     normal: '請 Claude 歸檔並寫交接，寫好後自動開同一個 Project 的新對話串',
@@ -2078,16 +2105,9 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
     if (anchor.nextElementSibling !== b) anchor.after(b);
   }
 
-  // 交接鈕的底色：平常淡灰、移上去深一階；建議交接／可以交接了＝淡藍底藍字（4-B）
+  // 交接鈕：建議交接／可以交接了＝藍色狀態（data-tone="sug"，UI_CSS）
   function paintBtn(b) {
-    const h = !!b.dataset.hov;
-    if (b.dataset.ready) {
-      const dark = !!(TOOLS.meter && TOOLS.meter.isDark && TOOLS.meter.isDark());
-      b.style.color = dark ? '#a9c6ff' : '#1e4fa6';
-    } else {
-      b.style.color = 'inherit';
-    }
-    if (TOOLS.meter && TOOLS.meter.pill) TOOLS.meter.pill(b, h, b.dataset.ready ? 'sug' : '');
+    if (TOOLS.meter && TOOLS.meter.pill) TOOLS.meter.pill(b, false, b.dataset.ready ? 'sug' : '');
   }
 
   let syncTimer = null;
