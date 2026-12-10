@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Claude 對話工具
 // @namespace    https://github.com/bgtsai/claude-chat-tools
-// @version      0.14.2
+// @version      0.14.3
 // @description  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）。合併自 claude-context-meter、claude-context-usage-grid、claude-chat-handover、cooldown-flipclock
 // @author       bgtsai
 // @match        https://claude.ai/*
@@ -19,7 +19,7 @@
 // 用量沿用舊前綴 ccm:（localStorage），舊設定不用搬；交接只用 sessionStorage，方格圖不存東西。
 (function () {
     'use strict';
-    const TOOLS_VERSION = '0.14.2';
+    const TOOLS_VERSION = '0.14.3';
     const TOOLS = {}; // 模組之間的介面：handover.run（交接模組）、meter（用量模組的 state 與設定）
     // v0.10.3：頁首（標題、⋯、Project 連結）集中在這裡找，兩個模組共用。
     // 2026-12-08 claude.ai 改版：沒有 [data-testid="session-title-split"] 了，頁首在 main 裡（外框有時是 toolbar「頁面工具」、有時是 banner）：
@@ -922,6 +922,9 @@
 .ccm-panel .ccm-seg>button{width:65px;height:28px;padding:0;border:0;border-radius:9px;font:inherit;font-size:13px;line-height:1;white-space:nowrap;cursor:pointer;background:none;color:var(--ccm-dim)}
 .ccm-panel .ccm-seg>button:hover{color:var(--ccm-fg)}
 .ccm-panel .ccm-seg>button[aria-pressed="true"]{background:var(--ccm-bg);color:var(--ccm-fg);box-shadow:0 0 0 1px var(--ccm-line),0 1px 3px rgba(0,0,0,.2);cursor:default}
+/* v0.14.3 深色：跟面板同色的選中格浮不起來（使用者 2026-12-10）。軌道往下壓（疊 25% 黑）、選中格往上抬（疊 14% 白＋頂端一條亮邊＋較深的投影） */
+.ccm-panel.ccm-dark .ccm-seg{background:rgba(0,0,0,.25);border-color:rgba(255,255,255,.06)}
+.ccm-panel.ccm-dark .ccm-seg>button[aria-pressed="true"]{background:linear-gradient(rgba(255,255,255,.14),rgba(255,255,255,.14)),var(--ccm-bg);box-shadow:inset 0 1px 0 rgba(255,255,255,.10),0 1px 2px rgba(0,0,0,.45),0 2px 6px rgba(0,0,0,.35)}
 .ccm-panel .ccm-seg>button[aria-disabled="true"]{opacity:.45;cursor:default;color:var(--ccm-dim)}
 .ccm-panel .ccm-ui-sw{position:relative;flex:0 0 auto;width:36px;height:20px;padding:0;border:0;border-radius:10px;cursor:pointer;background:var(--ccm-off)}
 .ccm-panel .ccm-ui-sw[aria-checked="true"]{background:var(--ccm-accent)}
