@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Claude 對話工具
 // @namespace    https://github.com/bgtsai/claude-chat-tools
-// @version      0.14.3
+// @version      0.14.4
 // @description  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）。合併自 claude-context-meter、claude-context-usage-grid、claude-chat-handover、cooldown-flipclock
 // @author       bgtsai
 // @match        https://claude.ai/*
@@ -19,7 +19,7 @@
 // 用量沿用舊前綴 ccm:（localStorage），舊設定不用搬；交接只用 sessionStorage，方格圖不存東西。
 (function () {
     'use strict';
-    const TOOLS_VERSION = '0.14.3';
+    const TOOLS_VERSION = '0.14.4';
     const TOOLS = {}; // 模組之間的介面：handover.run（交接模組）、meter（用量模組的 state 與設定）
     // v0.10.3：頁首（標題、⋯、Project 連結）集中在這裡找，兩個模組共用。
     // 2026-12-08 claude.ai 改版：沒有 [data-testid="session-title-split"] 了，頁首在 main 裡（外框有時是 toolbar「頁面工具」、有時是 banner）：
@@ -913,9 +913,16 @@
 .ccm-panel .ccm-ui-dim{color:var(--ccm-dim)}
 .ccm-panel .ccm-ui-warn{color:var(--ccm-warn)}
 .ccm-panel .ccm-ui-label{margin-top:12px}
-.ccm-panel .ccm-ui-btn{box-sizing:border-box;height:28px;padding:0 12px;border:0;border-radius:8px;font:inherit;font-size:14px;line-height:20px;color:inherit;background:var(--ccm-fill);cursor:pointer;white-space:nowrap}
-.ccm-panel .ccm-ui-btn:hover{background:var(--ccm-fill-hov)}
-.ccm-panel .ccm-ui-btn[aria-disabled="true"]{opacity:.45;cursor:default;background:var(--ccm-fill)}
+/* v0.14.4：按鈕要整顆浮起來，不跟面板同一平面（使用者 2026-12-10）。跟分段選項的選中格同一套語言：
+   淺色＝白底＋細框＋投影；深色＝疊 14% 白＋頂端亮邊＋較深投影。移上去投影加深、按下去投影收掉 */
+.ccm-panel .ccm-ui-btn{box-sizing:border-box;height:28px;padding:0 12px;border:0;border-radius:8px;font:inherit;font-size:14px;line-height:20px;color:inherit;cursor:pointer;white-space:nowrap;
+ background:var(--ccm-bg);box-shadow:0 0 0 1px rgba(0,0,0,.12),0 1px 3px rgba(0,0,0,.14);transition:box-shadow .12s,background-color .12s}
+.ccm-panel .ccm-ui-btn:hover{box-shadow:0 0 0 1px rgba(0,0,0,.16),0 2px 6px rgba(0,0,0,.18)}
+.ccm-panel .ccm-ui-btn:active{box-shadow:0 0 0 1px rgba(0,0,0,.16);background:var(--ccm-fill)}
+.ccm-panel.ccm-dark .ccm-ui-btn{background:linear-gradient(rgba(255,255,255,.14),rgba(255,255,255,.14)),var(--ccm-bg);box-shadow:inset 0 1px 0 rgba(255,255,255,.10),0 1px 2px rgba(0,0,0,.45),0 2px 6px rgba(0,0,0,.35)}
+.ccm-panel.ccm-dark .ccm-ui-btn:hover{background:linear-gradient(rgba(255,255,255,.20),rgba(255,255,255,.20)),var(--ccm-bg);box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 2px 4px rgba(0,0,0,.5),0 4px 10px rgba(0,0,0,.4)}
+.ccm-panel.ccm-dark .ccm-ui-btn:active{background:linear-gradient(rgba(255,255,255,.10),rgba(255,255,255,.10)),var(--ccm-bg);box-shadow:0 1px 1px rgba(0,0,0,.4)}
+.ccm-panel .ccm-ui-btn[aria-disabled="true"],.ccm-panel .ccm-ui-btn[aria-disabled="true"]:hover,.ccm-panel .ccm-ui-btn[aria-disabled="true"]:active{opacity:.45;cursor:default;box-shadow:0 0 0 1px var(--ccm-line);background:var(--ccm-bg)}
 .ccm-panel .ccm-ui-row{margin-top:10px;display:flex;align-items:center;gap:10px}
 .ccm-panel .ccm-ui-link{margin-top:4px;padding:0;border:0;background:none;font:inherit;font-size:13px;color:var(--ccm-dim);text-decoration:underline;cursor:pointer}
 .ccm-panel .ccm-seg{display:inline-flex;gap:16px;padding:3px;border-radius:12px;background:var(--ccm-track);border:1px solid var(--ccm-line)}
