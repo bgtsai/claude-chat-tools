@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Claude 對話工具
 // @namespace    https://github.com/bgtsai/claude-chat-tools
-// @version      0.15.2
+// @version      0.15.3
 // @description  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）。合併自 claude-context-meter、claude-context-usage-grid、claude-chat-handover、cooldown-flipclock
 // @author       bgtsai
 // @match        https://claude.ai/*
@@ -19,7 +19,7 @@
 // 用量沿用舊前綴 ccm:（localStorage），舊設定不用搬；交接只用 sessionStorage，方格圖不存東西。
 (function () {
     'use strict';
-    const TOOLS_VERSION = '0.15.2';
+    const TOOLS_VERSION = '0.15.3';
     const TOOLS = {}; // 模組之間的介面：handover.run（交接模組）、meter（用量模組的 state 與設定）
     // v0.10.3：頁首（標題、⋯、Project 連結）集中在這裡找，兩個模組共用。
     // 2026-12-08 claude.ai 改版：沒有 [data-testid="session-title-split"] 了，頁首在 main 裡（外框有時是 toolbar「頁面工具」、有時是 banner）：
@@ -926,7 +926,9 @@
 /* 焦點：鍵盤移動時看得到（03 第⑮節），滑鼠點不出現 */
 .ccm-ui :focus-visible,.ccm-ui:focus-visible{outline:2px solid var(--ccm-focus);outline-offset:2px}
 /* 頁首膠囊 */
-.ccm-pill{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:var(--ccm-pill-w);gap:6px;height:var(--ccm-h);margin-left:var(--ccm-s2);padding:0 10px;border-radius:var(--ccm-r);
+/* v0.15.3：寬度加 !important 鎖死（使用者 2026-12-15 實機：用量標籤還是隨內容／版面變寬）。頁首外框是網站的，
+   它的樣式（flex 伸展、min-width）可能比我們具體或後載入，寬度不能被撐開也不能被壓縮 */
+.ccm-pill{display:inline-flex;align-items:center;justify-content:center;flex:0 0 var(--ccm-pill-w)!important;width:var(--ccm-pill-w)!important;min-width:var(--ccm-pill-w)!important;max-width:var(--ccm-pill-w)!important;overflow:hidden;gap:6px;height:var(--ccm-h);margin-left:var(--ccm-s2);padding:0 10px;border-radius:var(--ccm-r);
  font:inherit;font-size:var(--ccm-fs);line-height:var(--ccm-lh);white-space:nowrap;cursor:pointer;color:var(--ccm-fg)}
 .ccm-pill[data-tone="warn"]{border-color:color-mix(in srgb,var(--ccm-tone-warn) 60%,transparent);color:var(--ccm-tone-warn-fg)}
 .ccm-pill[data-tone="high"]{border-color:color-mix(in srgb,var(--ccm-tone-high) 60%,transparent);color:var(--ccm-tone-high-fg)}
@@ -969,15 +971,18 @@
 .ccm-panel .ccm-seg>button:hover{color:var(--ccm-fg)}
 .ccm-panel .ccm-seg>button[aria-pressed="true"]{color:var(--ccm-fg);cursor:default}
 .ccm-panel .ccm-seg>button[aria-disabled="true"]{opacity:.45;cursor:default}
-.ccm-panel .ccm-ui-sw{position:relative;flex:0 0 auto;box-sizing:border-box;width:48px;height:var(--ccm-h);padding:0;border:1px solid var(--ccm-line);border-radius:var(--ccm-r);cursor:pointer;background:var(--ccm-track)}
-/* v0.15.2：開關改成跟按鈕同一家族——高 28、圓角 8 的方形軌道；滑塊是浮起來的方塊（圓角 5），中間兩道刻痕當握把（使用者 2026-12-10） */
+.ccm-panel .ccm-ui-sw{position:relative;flex:0 0 auto;box-sizing:border-box;width:48px;height:var(--ccm-h);padding:0;border:1px solid var(--ccm-line);border-radius:14px;cursor:pointer;background:var(--ccm-track)}
+/* v0.15.3：開關改回圓形膠囊（使用者 2026-12-15：不拉長的話方形沒有理由），尺寸維持 48×28 跟按鈕同高；滑塊圓形、浮起來 */
 .ccm-panel .ccm-ui-sw[aria-checked="true"]{background:var(--ccm-accent);border-color:transparent}
 .ccm-panel .ccm-ui-sw[aria-disabled="true"]{opacity:.45;cursor:default}
-.ccm-panel .ccm-ui-sw>span{position:absolute;top:3px;left:3px;width:20px;height:20px;box-sizing:border-box;border-radius:5px;background:#fff;
+.ccm-panel .ccm-ui-sw>span{position:absolute;top:3px;left:3px;width:20px;height:20px;box-sizing:border-box;border-radius:50%;background:#fff;
  box-shadow:0 0 0 1px rgba(0,0,0,.08),0 1px 3px rgba(0,0,0,.25);transition:left .12s}
-.ccm-panel .ccm-ui-sw>span::before,.ccm-panel .ccm-ui-sw>span::after{content:"";position:absolute;top:6px;width:1px;height:8px;background:rgba(0,0,0,.18)}
-.ccm-panel .ccm-ui-sw>span::before{left:7px}.ccm-panel .ccm-ui-sw>span::after{left:11px}
 .ccm-panel .ccm-ui-sw[aria-checked="true"]>span{left:23px}
+/* 沒有開關的段落：開關位置放同寬的透明空位，狀態字的右緣才跟有開關的段落對齊（使用者 2026-12-10 同意） */
+.ccm-panel .ccm-ui-sw-slot{flex:0 0 auto;width:48px;height:var(--ccm-h)}
+/* 分段選項的佔位格：選項比格數少時補在最左，不能點、Tab 不停（使用者 2026-12-15 選 mockup 2-B「--」） */
+.ccm-panel .ccm-seg>.ccm-seg-ph{cursor:default;color:var(--ccm-dim);opacity:.45;white-space:pre}
+.ccm-panel .ccm-seg>.ccm-seg-ph:hover{color:var(--ccm-dim)}
 /* v0.15.2：文字靠左、控制項靠右（開關、按鈕、分段選項都一樣）——設定清單的慣例，讀的人左邊看說明、右邊找操作 */
 .ccm-panel .ccm-ui-ctl{display:flex;justify-content:flex-end}
 @media (prefers-reduced-motion:reduce){.ccm-ui,.ccm-ui *{transition:none!important}}
@@ -1056,9 +1061,13 @@
     }
     // ── 6b. 面板的「自動續做」「自動交接」「自動允許授權」三段（mockup 1–3、6–7 區）──
     // 分段選項照語音輸入法設定頁的 .seg（選中 65×28、間距 16、框圓角 12、選中圓角 9；03 第㉒節）
-    function seg(items, cur, onPick, disabled) {
+    function seg(items, cur, onPick, disabled, cols) {
         const box = document.createElement('div');
         box.className = 'ccm-seg';
+        for (let k = items.length; k < (cols || 0); k++) { // 補足格數：佔位格在最左
+            const ph = document.createElement('button'); ph.type = 'button'; ph.className = 'ccm-seg-ph'; ph.textContent = '--';
+            ph.tabIndex = -1; ph.setAttribute('aria-hidden', 'true'); ph.setAttribute('aria-disabled', 'true'); box.append(ph);
+        }
         for (const [v, label] of items) {
             const b = document.createElement('button');
             b.type = 'button'; b.textContent = label; b.dataset.v = String(v);
@@ -1085,7 +1094,7 @@
     // v0.15.1：每段標題列同一個結構——標題靠左、狀態＋開關靠右，高度固定 28；有沒有開關，標題都對齊同一條左線（使用者：不整齊）
     const uiHead = (label, status, sw) => {
         const h = uiDiv('ccm-ui-head'), r = uiDiv('');
-        r.append(uiDiv('ccm-ui-small ccm-status', status)); if (sw) r.append(sw);
+        r.append(uiDiv('ccm-ui-small ccm-status', status), sw || uiDiv('ccm-ui-sw-slot'));
         h.append(uiDiv('', label), r); return h;
     };
     const uiBtn = (txt, cls, onClick) => {
@@ -1112,7 +1121,7 @@
         s1.append(uiDiv('ccm-ui-label', '停止門檻'), uiSmall('目前用量加上下一批的預估超過就停；黃燈、紅燈也照這條線。約 80% 會被自動壓縮，停下後還要留歸檔交接的空間'));
         const t = uiDiv('ccm-ui-gap ccm-ui-ctl'); t.append(seg(THR_OPTS.map(v => [v, Math.round(v * 100) + '%']), o.thr, v => setOpt('thr', v))); s1.append(t);
         s1.append(uiDiv('ccm-ui-label', '停下來時'), uiSmall('到門檻、連續自動 ' + CFG.CONT_MAX + ' 次時，請 Claude 做到哪裡再停'));
-        const u = uiDiv('ccm-ui-gap ccm-ui-ctl'); u.append(seg([['draft', '只記草稿'], ['archive', '先歸檔'], ['handoff', '歸檔交接']], effOnStop(o), v => setOpt('onStop', v))); s1.append(u);
+        const u = uiDiv('ccm-ui-gap ccm-ui-ctl'); u.append(seg([['draft', '只記草稿'], ['archive', '先歸檔'], ['handoff', '歸檔交接']], effOnStop(o), v => setOpt('onStop', v), null, 4)); s1.append(u); // 4 欄對齊上面的門檻
         out.push(s1);
         // 自動交接
         const s2 = uiDiv('ccm-ui-sec ccm-sec-handoff');
