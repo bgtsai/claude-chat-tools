@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Claude 對話工具
 // @namespace    https://github.com/bgtsai/claude-chat-tools
-// @version      0.15.4
+// @version      0.15.5
 // @description  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）。合併自 claude-context-meter、claude-context-usage-grid、claude-chat-handover、cooldown-flipclock
 // @author       bgtsai
 // @match        https://claude.ai/*
@@ -19,7 +19,26 @@
 // 用量沿用舊前綴 ccm:（localStorage），舊設定不用搬；交接只用 sessionStorage，方格圖不存東西。
 (function () {
     'use strict';
-    const TOOLS_VERSION = '0.15.4';
+
+    // ── 除錯版讓位（claude-knowledge-base/_scripts/tm_debug_shell）──
+    // 作者自己的瀏覽器裝了同一支腳本的除錯版，而且正在除錯時，這一份不執行。其他人沒有除錯版，這段沒有作用。
+    if ((() => {
+        if (typeof __runDebugPayload === 'function') return false; // 現在就是由除錯版執行的
+        const name = 'Claude 對話工具';
+        const key = `__debug_shell__:${name}`;
+        const debugShellAnswers = () => !document.dispatchEvent(new CustomEvent('debug-shell-ask', { detail: name, cancelable: true }));
+        if (debugShellAnswers()) return true;
+        let expected = false; // 除錯版可能比較晚執行，它留的記號代表「等一下會來」
+        try { expected = localStorage.getItem(key) === '1'; } catch { /* 網站不給用 localStorage */ }
+        if (!expected) {
+            document.addEventListener('debug-shell-here', (e) => { if (e.detail === name) e.preventDefault(); });
+            return false;
+        }
+        setTimeout(() => { if (!debugShellAnswers()) { localStorage.removeItem(key); location.reload(); } }, 1000); // 沒來就恢復正式版
+        return true;
+    })()) return;
+
+    const TOOLS_VERSION = '0.15.5';
     const TOOLS = {}; // 模組之間的介面：handover.run（交接模組）、meter（用量模組的 state 與設定）
     // v0.10.3：頁首（標題、⋯、Project 連結）集中在這裡找，兩個模組共用。
     // 2026-12-08 claude.ai 改版：沒有 [data-testid="session-title-split"] 了，頁首在 main 裡（外框有時是 toolbar「頁面工具」、有時是 banner）：
