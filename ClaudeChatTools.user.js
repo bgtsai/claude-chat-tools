@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Claude 對話工具
 // @namespace    https://github.com/bgtsai/claude-chat-tools
-// @version      0.15.3
+// @version      0.15.4
 // @description  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）。合併自 claude-context-meter、claude-context-usage-grid、claude-chat-handover、cooldown-flipclock
 // @author       bgtsai
 // @match        https://claude.ai/*
@@ -19,7 +19,7 @@
 // 用量沿用舊前綴 ccm:（localStorage），舊設定不用搬；交接只用 sessionStorage，方格圖不存東西。
 (function () {
     'use strict';
-    const TOOLS_VERSION = '0.15.3';
+    const TOOLS_VERSION = '0.15.4';
     const TOOLS = {}; // 模組之間的介面：handover.run（交接模組）、meter（用量模組的 state 與設定）
     // v0.10.3：頁首（標題、⋯、Project 連結）集中在這裡找，兩個模組共用。
     // 2026-12-08 claude.ai 改版：沒有 [data-testid="session-title-split"] 了，頁首在 main 裡（外框有時是 toolbar「頁面工具」、有時是 banner）：
@@ -1105,7 +1105,10 @@
     function pauseSection() {
         const on = !isPaused(), g = gate();
         const sec = uiDiv('ccm-ui-sec ccm-sec-pause');
-        sec.append(uiHead('自動觸發', on ? '運作中' : '已暫停', toggle(on, false, v => setPaused(!v), '自動觸發')));
+        // v0.15.4：自動續做沒有自己的開關，標題段併進總開關（使用者 2026-12-15）；續做進度改在這裡的狀態字
+        const L = state.last || {};
+        const st = !on ? '已暫停' : L.continuing ? '續做中・已自動 ' + (L.autoN || 0) + ' 次' : '運作中';
+        sec.append(uiHead('自動觸發', st, toggle(on, false, v => setPaused(!v), '自動觸發')));
         sec.append(on ? uiSmall('總開關：關掉後續做、交接、自動允許授權、補送、重置後繼續都會停著，打開後接著做；Tampermonkey 選單也能切換')
                       : uiSmall('所有自動動作都停著；每個分頁、重新整理後都維持暫停，要你自己打開', true));
         if (on && g === 'stale') sec.append(uiSmall('這串最後一則超過 ' + CFG.STALE_DAYS + ' 天，腳本不自動；送出新訊息後恢復', true));
@@ -1115,10 +1118,9 @@
         const o = opts(), L = state.last || {};
         const out = [];
         // 自動續做
-        const s1 = uiDiv('ccm-ui-sec ccm-sec-cont');
-        s1.append(uiHead('自動續做', L.continuing ? '續做中・已自動 ' + (L.autoN || 0) + ' 次（上限 ' + CFG.CONT_MAX + '）' : '沒有在續做'));
-        s1.append(uiSmall('Claude 一批做完寫〔續做〕時，用量夠就自動回「繼續」；只續做你已經同意的分批計畫'));
-        s1.append(uiDiv('ccm-ui-label', '停止門檻'), uiSmall('目前用量加上下一批的預估超過就停；黃燈、紅燈也照這條線。約 80% 會被自動壓縮，停下後還要留歸檔交接的空間'));
+        // v0.15.4：不再是獨立一段（沒有標題、分隔線），接在「自動觸發」底下；class 留著給測試找
+        const s1 = uiDiv('ccm-sec-cont');
+        s1.append(uiDiv('ccm-ui-label', '停止門檻'), uiSmall('Claude 寫〔續做〕時，用量加上下一批的預估超過這條線就停止自動續做；黃燈、紅燈也照這條線。約 80% 會被自動壓縮，停下後還要留歸檔交接的空間'));
         const t = uiDiv('ccm-ui-gap ccm-ui-ctl'); t.append(seg(THR_OPTS.map(v => [v, Math.round(v * 100) + '%']), o.thr, v => setOpt('thr', v))); s1.append(t);
         s1.append(uiDiv('ccm-ui-label', '停下來時'), uiSmall('到門檻、連續自動 ' + CFG.CONT_MAX + ' 次時，請 Claude 做到哪裡再停'));
         const u = uiDiv('ccm-ui-gap ccm-ui-ctl'); u.append(seg([['draft', '只記草稿'], ['archive', '先歸檔'], ['handoff', '歸檔交接']], effOnStop(o), v => setOpt('onStop', v), null, 4)); s1.append(u); // 4 欄對齊上面的門檻

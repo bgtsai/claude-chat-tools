@@ -90,6 +90,8 @@ with sync_playwright() as p:
             G=pg.evaluate("(()=>{const ss=document.querySelectorAll('.ccm-sec-cont .ccm-seg');const L=s=>[...s.children].map(c=>Math.round(c.getBoundingClientRect().left));const ph=ss[1].children[0];return {a:L(ss[0]),b:L(ss[1]),ph:[ph.className,ph.textContent,ph.tabIndex,ph.getAttribute('aria-hidden')],st:[...new Set([...document.querySelectorAll('.ccm-panel .ccm-status')].map(e=>Math.round(e.getBoundingClientRect().right)))]}})()")
             chk(th+'：停下來時最左是「--」佔位格（不能 Tab、對讀屏隱藏），四格跟門檻那列對齊',G['ph']==['ccm-seg-ph','--',-1,'true'] and G['a']==G['b'],G)
             chk(th+'：各段狀態字的右緣對齊（沒開關的段落有透明空位）',len(G['st'])==1,G['st'])
+            HD=pg.evaluate("[[...document.querySelectorAll('.ccm-panel .ccm-ui-head')].map(h=>h.firstChild.textContent),document.querySelector('.ccm-sec-pause .ccm-status').textContent,!!document.querySelector('.ccm-sec-pause + .ccm-sec-cont')]")
+            chk(th+'：沒有「自動續做」標題段，門檻接在自動觸發底下，狀態字＝運作中',('自動續做' not in HD[0]) and HD[1]=='運作中' and HD[2],HD)
             chk(th+'：過時字樣已拿掉',('85%' not in P['txt']) and ('來不及歸檔' not in P['txt']),P['txt'][:80])
             pg.screenshot(path='/tmp/panel_%s_%s.png'%(name,theme),clip={'x':0,'y':0,'width':520,'height':1000})
             pg.keyboard.press('Escape');pg.wait_for_timeout(200)
