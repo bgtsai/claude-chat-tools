@@ -32,7 +32,7 @@ with sync_playwright() as p:
     s=sent(pg);chk('繼續',len(s)==1 and s[0].startswith('〔自動〕繼續（第 1 次）。') and '[ctx ' in s[0],s)
     poke(pg);chk('同一則只回一次',len(sent(pg))==1,sent(pg));b.close()
     b,pg=page(p,name,base(('assistant',CONT(60))))
-    s=sent(pg);chk('到門檻停',len(s)==1 and s[0].startswith('〔自動〕停：現在 ') and '超過門檻 65%' in s[0] and '先歸檔，再準備交接內容，然後停下來等我。' in s[0],s);b.close()
+    s=sent(pg);chk('到門檻停',len(s)==1 and s[0].startswith('〔自動〕停：現在 ') and '超過門檻 50%' in s[0] and '先歸檔，再準備交接內容，然後停下來等我。' in s[0],s);b.close()
     many=[x for i in range(15) for x in (('assistant',CONT(1,9)),('human','〔自動〕繼續（第 %d 次）。'%(i+1)))]
     b,pg=page(p,name,base(*many,('assistant',CONT(1,9))),opt={'onStop':'archive'})
     s=sent(pg);chk('連續上限',len(s)==1 and '已經連續自動續做 15 次' in s[0] and '記好草稿與進度' in s[0],s);b.close()
@@ -111,7 +111,7 @@ with sync_playwright() as p:
     s=sent(pg);chk('自動校正後補送',s0==['/context'] and len(s)==2 and s[1].startswith('〔自動〕已校正用量（自動校正）。') and '[ctx ' in s[1],s);b.close()
     # 〔建議交接〕（v0.4.0）：只看自動交接開關；腳本不再用公式自己判斷
     SUG='第②批好了。\n〔建議交接〕目前 50%，下一階段約 40 次工具呼叫，換新對話串約 12 次後回本。'
-    hi=lambda *x:T(('human','開始做'+'a'*350000),('human','/context'),('assistant',CTX('500k','350k')),*x)   # 50%：舊公式會判「建議換」
+    hi=lambda *x:T(('human','開始做'+'a'*350000),('human','/context'),('assistant',CTX('420k','270k')),*x)   # 42%：黃燈以下
     btn="document.querySelector('.cho-btn').textContent.trim()"
     b,pg=page(p,name,hi(('assistant','好')))
     chk('沒有〔建議交接〕不亮藍燈',pg.evaluate("!document.querySelector('.ccm-strip')||!document.querySelector('.ccm-strip').dataset.kind") and '建議換串' not in pg.inner_text('#ccm-badge'),pg.inner_text('#ccm-badge'));b.close()

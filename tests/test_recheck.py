@@ -48,10 +48,10 @@ with sync_playwright() as p:
     # 門檻選項與舊設定改用新預設
     b,pg=page(p,name,T(('human',X,0),*cal('300k','150k',1),('assistant','好',2)))
     pg.evaluate("localStorage.setItem('ccm:opt',JSON.stringify({thr:0.8}))")
-    chk('舊的 80% 改用 65%',pg.evaluate("window.__ccmOpts&&window.__ccmOpts().thr")==0.65,pg.evaluate("window.__ccmOpts&&window.__ccmOpts().thr"))
+    chk('舊的 80% 改用 50%',pg.evaluate("window.__ccmOpts&&window.__ccmOpts().thr")==0.5,pg.evaluate("window.__ccmOpts&&window.__ccmOpts().thr"))
     pg.click('#ccm-badge');pg.wait_for_timeout(300)
     segs=pg.evaluate("[...document.querySelectorAll('.ccm-sec-cont .ccm-seg')[0].querySelectorAll('button')].map(x=>x.textContent)")
-    chk('門檻選項 55～70%',segs==['55%','60%','65%','70%'],segs);b.close()
+    chk('門檻選項 40～55%',segs==['40%','45%','50%','55%'],segs);b.close()
     # 4. 壓縮紀錄：壓縮前 576k，之後 37 次工具呼叫、中間隔 40 分鐘，壓縮後實測 205k
     b,pg=page(p,name,T(('human',X,0),*cal('576k','430k',1),('human','做',2),('assistant','好',3,37),('human','再做',45),('assistant','好',46),*cal('205k','58k',47),('assistant','好',48)))
     lg=pg.evaluate("JSON.parse(localStorage.getItem('ccm:compactLog')||'[]')")
