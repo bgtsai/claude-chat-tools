@@ -3,7 +3,7 @@
 // @name:en      Claude Chat Tools
 // @name:zh-TW   Claude 對話工具
 // @namespace    https://github.com/bgtsai/claude-chat-tools
-// @version      0.18.0
+// @version      0.18.1
 // @description  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）
 // @description:en  Tools for claude.ai: context usage in the header, a grid view of /context, automatic handoff to a new chat, and a countdown until your usage limit resets
 // @description:zh-TW  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）
@@ -341,6 +341,7 @@
         HIGH_PCT: 0.50,               // 停止門檻的預設（紅）：64 萬 − 歸檔交接約 10 萬 − 緩衝 4 萬
         COMPACT_MARGIN: 0.13,         // 門檻最高只到「實測最低壓縮點 − 這麼多」
         COMPACT_MAX_TOOLS: 15,        // 壓縮前最後一次讀到用量之後，工具呼叫超過這麼多次的紀錄不拿來定門檻（那一輪可能又長了很多）
+        COMPACT_MAX_GROW: 0.05,       // 壓縮前最後一次讀到用量之後，對話又長了視窗的這麼多以上 → 那個用量遠低於真正的壓縮點，不拿來定門檻（v0.18.1）
         THR_FLOOR: 0.35,              // 自動下調的下限：新對話串一開始就約 25%，再低會一直換串
         WARN_STEP: 0.10,              // 之後每增加多少再提醒一次
         AUTO_CTX: true,               // 自動送 /context 校正
@@ -656,16 +657,20 @@
         } catch (e) { return null; }
     }
     /** v0.12.0：用伺服器用量記壓縮——比上一次讀到的少掉 30% 以上就算壓縮過（壓縮前最後一次的值記進 compactLog） */
-    function logServerCompaction(cid, trunk, su) {
+    function logServerCompaction(cid, trunk, su, est, k) {
         const prev = load('su:' + cid, null), now = Date.now(), n = toolCallsSince(trunk, -1);
-        if (prev && su.used < prev.used * CFG.COMPACT_DROP) {
+        // v0.18.1：上次那則使用者訊息已經不在這條線上＝使用者回頭編輯或換了分支，用量變少是因為對話變短，不是壓縮
+        const lastHuman = trunk.filter(m => m.sender === 'human').pop();
+        const branched = !!(prev && prev.h && !trunk.some(m => m.uuid === prev.h));
+        if (prev && !branched && su.used < prev.used * CFG.COMPACT_DROP) {
             const log = load('compactLog', []);
             log.push({ cid, idx: trunk.length, before: prev.used, beforeAt: prev.t, after: su.used, afterAt: now, win: su.max,
                 tools: Math.max(0, n - (prev.n || 0)), gap: now - prev.t >= CFG.GAP_RECHECK_MS, src: '伺服器',
+                grow: prev.est >= 0 ? Math.round(Math.max(0, est - prev.est) * k) : undefined, // 讀到 before 之後又長了多少（估算）；before ＋ grow 是壓縮點的上限
                 manual: trunk.slice(-6).some(m => m.sender === 'human' && textOf(m).trim().startsWith('/compact')) });
             save('compactLog', log.slice(-CFG.COMPACT_LOG_MAX));
         }
-        save('su:' + cid, { used: su.used, t: now, n });
+        save('su:' + cid, { used: su.used, t: now, n, est: Math.round(est), h: lastHuman ? lastHuman.uuid : '' });
         const log = load('compactLog', []);
         for (let i = log.length - 1; i >= 0; i--) if (log[i].cid === cid) return log[i];
         return null;
@@ -708,7 +713,7 @@
         const su = await serverUsage(cid);
         const C = su ? su.used : Cest;
         const win = su ? su.max : winEst;
-        const lastCompactAll = su ? logServerCompaction(cid, trunk, su) : lastCompact;
+        const lastCompactAll = su ? logServerCompaction(cid, trunk, su, estNow, k) : lastCompact;
 
         const B = fixed + CFG.RULES_R + CFG.HANDOFF_H + CFG.WORK_W;
         const nStar = C > B ? (CFG.K_WRITE * B) / (CFG.K_READ * (C - B)) : Infinity;
@@ -989,8 +994,11 @@
     const THR_OPTS = [0.40, 0.45, 0.50, 0.55];   // v0.16.0：實際約 64 萬就壓縮（見 CFG.WARN_PCT 上面的註解）
     // 實測過的壓縮點推出來的門檻上限（沒有可用紀錄＝null）。只認伺服器實際用量、緊接著壓縮的紀錄；
     // 閒置 30 分鐘以上（gap）可能是離開太久才壓縮、使用者自己打 /compact（manual）跟門檻無關，都不算
+    // v0.18.1：before 是「上次讀到的」用量，之後那一輪又長很多時會遠低於真正的壓縮點，所以長太多的不算。
+    // 舊紀錄沒有 grow、分不出真假：只在不會把門檻壓到預設以下時才採用
+    const growOk = e => Number.isFinite(e.grow) ? e.grow / e.win <= CFG.COMPACT_MAX_GROW : e.before / e.win >= CFG.HIGH_PCT + CFG.COMPACT_MARGIN;
     function thrCap() {
-        const at = load('compactLog', []).filter(e => e && e.src === '伺服器' && !e.gap && !e.manual && e.tools <= CFG.COMPACT_MAX_TOOLS && e.before > 0 && e.win > 0).map(e => e.before / e.win);
+        const at = load('compactLog', []).filter(e => e && e.src === '伺服器' && !e.gap && !e.manual && e.tools <= CFG.COMPACT_MAX_TOOLS && e.before > 0 && e.win > 0 && growOk(e)).map(e => e.before / e.win);
         if (!at.length) return null;
         const min = Math.min(...at);
         return { at: min, thr: Math.max(CFG.THR_FLOOR, Math.floor((min - CFG.COMPACT_MARGIN) * 100 + 1e-9) / 100) };
