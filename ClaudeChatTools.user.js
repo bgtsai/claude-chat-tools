@@ -3,7 +3,7 @@
 // @name:en      Claude Chat Tools
 // @name:zh-TW   Claude 對話工具
 // @namespace    https://github.com/bgtsai/claude-chat-tools
-// @version      0.17.0
+// @version      0.18.0
 // @description  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）
 // @description:en  Tools for claude.ai: context usage in the header, a grid view of /context, automatic handoff to a new chat, and a countdown until your usage limit resets
 // @description:zh-TW  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）
@@ -42,7 +42,7 @@
         return true;
     })()) return;
 
-    const TOOLS_VERSION = '0.17.0';
+    const TOOLS_VERSION = '0.18.0';
     const TOOLS = {}; // 模組之間的介面：handover.run（交接模組）、meter（用量模組的 state 與設定）
     // ════════ 介面語言（v0.17.0）════════
     // 程式裡照常寫中文，用 tr('中文') 包起來；EN 是唯一的英文對照表，{n} 這類是要填的值。少了翻譯就顯示中文，tests/test_i18n.js 會擋下來。
@@ -118,6 +118,10 @@
         '已到停止門檻，該歸檔交接了': 'Stop threshold reached: time to save and hand off',
         'Claude 建議換串': 'Claude suggests a new chat',
         '自動觸發已暫停': 'Automation is paused',
+        '待命': 'Standby',
+        '由 {b} 自動動作，這邊待命': '{b} is in charge, standing by here',
+        '最後一則是從 {b} 送的，那邊暫停中，這邊不接手': 'The last message came from {b}, which is paused, so nothing runs here',
+        '最後一則是從 {b} 送的，由那邊自動動作；{n} 分鐘沒動才由這邊接手': 'The last message came from {b}, so it runs the automation; this browser takes over after {n} idle minutes',
         '不自動（超過 {n} 天）': 'No automation (older than {n} days)',
         '・': ' · ',
         '點一下看詳細資料': 'Click for details',
@@ -331,7 +335,7 @@
         RULES_R: 42000,               // R：新對話串要讀的規則
         HANDOFF_H: 5000,              // H：交接內容
         WORK_W: 40000,                // W：新對話串要重讀的工作資料
-        K_READ: 0.1, K_WRITE: 1.25,   // 快取讀取／寫入相對正常價的比例
+        K_READ: 0.05, K_WRITE: 2,     // 快取讀取／寫入相對正常價的比例（Opus 5.5、快取保留 1 小時；2026-12-16 查官方價，換模型要重查）
         // v0.16.0：實際壓縮點約 64 萬（2026-12-16 伺服器用量 63.3 萬的下一輪就壓縮；可能是 80 萬的 80%），不是先前推論的 78 萬
         WARN_PCT: 0.45,               // 開始提醒的用量（黃）
         HIGH_PCT: 0.50,               // 停止門檻的預設（紅）：64 萬 − 歸檔交接約 10 萬 − 緩衝 4 萬
@@ -361,6 +365,7 @@
         RESEND_RETRY_MS: 300000,      // 查了還沒恢復 → 這麼久之後再查
         STALE_DAYS: 14,               // v0.9.0：最後一則超過這麼多天的對話串不自動（使用者定，2026-12-02；翻舊資料用）
         LOCK_MS: 120000,              // v0.9.0：同一串開兩個分頁時，自動送出的鎖多久過期（拿到鎖的分頁被關掉，另一邊要能接手）
+        TAKEOVER_MS: 180000,          // v0.18.0：最後送訊息的是別的瀏覽器時，對話停這麼久沒動才由這邊接手（使用者定，2026-12-16）
         TITLE_WAIT_MS: 20000,         // v0.9.0：讀不到標題時先不自動、最多等這麼久（舊對話載入時標題可能比對話樹晚出現）
         CUT_WINDOW_MS: 300000,        // v0.10.2：送出後這麼久內出現額度用完＝這一輪被切斷（重置後要送「繼續」）
         INPUT_STABLE_MS: 60000,       // v0.9.0：重置後要把輸入框的字送出去，字要這麼久沒變才當作寫好了（使用者定）
@@ -428,6 +433,37 @@
         const v = load('lock:' + cid, null);
         return !!(v && v.tab === TAB);
     }
+    // ── 0b. 兩個瀏覽器同時開同一串（v0.18.0，使用者定案 2026-12-16）──
+    // 上面的鎖存在 localStorage，只擋得住同一個瀏覽器的分頁；Firefox 與 Chrome 同開一串會各送一次（2026-12-16 在測試環境重現）。
+    // 對話本身是兩邊都讀得到的：看最後一則「有標記」的使用者訊息是哪個瀏覽器送的，只有它自動動作。
+    // 從手機送的沒有標記，往回找；整串都沒有新格式的標記（舊對話）就不限制。〔自動〕訊息也帶標記，所以接手之後就換成這邊負責。
+    const BROWSER = (() => { const u = navigator.userAgent; return /Firefox\//.test(u) ? 'Firefox' : /Edg\//.test(u) ? 'Edge' : /OPR\//.test(u) ? 'Opera' : /Chrome\//.test(u) ? 'Chrome' : /Safari\//.test(u) ? 'Safari' : 'Browser'; })();
+    const TAG_RE = /\[ctx \d+%(?:・[\d.]+萬| · [\d.]+k)(?:(?:・| · )([A-Za-z]+)(?:(?:・| · )(暫停|paused))?)?\]\s*$/;
+    let takeTimer = null;
+    function readOwner(cid, trunk, est) {
+        let br = '', paused = false;
+        for (let i = trunk.length - 1; i >= 0 && !br; i--) {
+            const m = trunk[i].sender === 'human' && textOf(trunk[i]).match(TAG_RE);
+            if (m && m[1]) { br = m[1]; paused = !!m[2]; }
+        }
+        const o = state.own, key = cid + '|' + state.leaf + '|' + est, now = Date.now();
+        state.own = { cid, br, paused, key, t: now, seen: o && o.key === key ? o.seen : now }; // seen：這個分頁第一次看到對話停在這裡的時間
+    }
+    // 這邊還要等多久才能自動動作（毫秒）；0＝可以，Infinity＝不接手（那邊送出時是暫停中）
+    function ownerWait(cid, resetAt) {   // resetAt（秒）：測試用，平常讀翻頁鐘
+        const o = state.own, now = Date.now();
+        if (!o || o.cid !== cid || !o.br || o.br === BROWSER) return 0;
+        if (load('sentAt:' + cid, 0) > o.t) return 0;                        // 剛從這邊送出、還沒重讀對話
+        if ((state.pendManual && state.pendManual.cid === cid) || (state.pendCont && state.pendCont.cid === cid)) return 0; // 這邊已經送了 /context，要把後半段做完
+        if (o.paused) return Infinity;
+        if (state.live === 'running') return CFG.TAKEOVER_MS;                // 還在跑：不算停住
+        const C = TOOLS.cooldown, at = resetAt || (C ? C.resetAt() : 0), rs = at ? at * 1000 + CFG.RESEND_AFTER_RESET_MS : 0;
+        const from = rs && rs <= now ? Math.max(o.seen, rs) : o.seen;        // 額度剛重置時從重置起算，不然兩邊會同時補送
+        return Math.max(0, from + CFG.TAKEOVER_MS - now);
+    }
+    const otherBrowser = cid => ownerWait(cid) > 0;
+    TOOLS.meter.otherBrowser = otherBrowser;
+    PAGE.__ccmOwnerWait = ownerWait; // 測試用
     TOOLS.meter.gate = gate; TOOLS.meter.isOld = isOldTitle; TOOLS.meter.otherHolds = otherHolds; TOOLS.meter.takeLock = takeLock;
 
     // 暫停開關：Tampermonkey 選單（不在對話串頁面也能按）＋面板；狀態存 localStorage，各分頁靠 storage 事件同步
@@ -685,6 +721,7 @@
             calib: calib ? { total: calib.total, messages: calib.messages, idx: calib.idx, ago: trunk.length - 1 - calib.idx } : null,
             compacted: kc.compacted, kSrc: calib ? kc.src : '', lastCompact: lastCompactAll, server: !!su, Cest: Math.round(Cest),
             source: su ? '伺服器實際用量（每輪讀）' : calib ? '此對話串的 /context' : (g ? '其他對話串的校正' : '預設值'), B: Math.round(B), nStar, switchWorth, suggest: sug ? sug.reason : '' };
+        readOwner(cid, trunk, estNow);
         const ci = contInfo(trunk);
         state.last.autoN = autoCount(trunk);
         const lm = trunk[trunk.length - 1], lt = lm && Date.parse(lm.created_at || lm.updated_at || '');
@@ -706,6 +743,14 @@
             // 暫停中、超過 14 天：〔交接就緒〕不自動開新串，但交接鈕照樣亮「可以交接了」，使用者要換可以自己按（v0.10.1）
             const last = trunk[trunk.length - 1], t = last && last.sender === 'assistant' ? textOf(last) : '', rm = readyIn(t);
             if (rm) { const pr = parseReady(t, rm); if (pr.text && state.handoffText !== pr.text) { state.handoffText = pr.text; render(); } }
+            return;
+        }
+        // v0.18.0：別的瀏覽器負責這串 → 等它；時間到會重讀對話，還停在原地才接手
+        const w = ownerWait(cid);
+        if (w) {
+            markSeen(cid, trunk[trunk.length - 1]);
+            clearTimeout(takeTimer);
+            if (w !== Infinity) takeTimer = setTimeout(scheduleRefresh, w + 500);
             return;
         }
         if (!(await takeLock(cid)) || curCid() !== cid) return;
@@ -812,7 +857,7 @@
         const cid = curCid(); if (!cid || state.autoPending || state.retrying) return;
         const pd = load('pend:' + cid, null); if (!pd) return;
         if (!opts().autoResend) return;
-        if (!state.last || state.last.cid !== cid || gate() || otherHolds(cid)) return; // v0.9.0：暫停、舊對話、超過 14 天、別的分頁在處理 → 不補送（待補送留著，恢復後再送；舊串的由 runAutos 丟掉）
+        if (!state.last || state.last.cid !== cid || gate() || otherHolds(cid) || otherBrowser(cid)) return; // v0.9.0：暫停、舊對話、超過 14 天、別的分頁在處理 → 不補送（待補送留著，恢復後再送；舊串的由 runAutos 丟掉）
         const now = Date.now(), C = TOOLS.cooldown;
         const reset = C ? C.resetAt() : 0;
         if (!force && reset && now < reset * 1000 + CFG.RESEND_AFTER_RESET_MS) return;
@@ -862,7 +907,7 @@
         if (!reset || now < reset * 1000 + CFG.RESEND_AFTER_RESET_MS) return;
         if (load('resumed:' + cid, 0) === reset || load('pend:' + cid, null)) return;
         const L = state.last;
-        if (!L || L.cid !== cid || gate() || otherHolds(cid)) return;
+        if (!L || L.cid !== cid || gate() || otherHolds(cid) || otherBrowser(cid)) return;
         if (L.lastAt && L.lastAt > reset * 1000) return;
         const ed = document.querySelector(SEL.input); if (!ed) return;
         const typed = ed.innerText.trim();
@@ -1088,10 +1133,11 @@
     // 只在「這個分頁親眼看到這一輪做完」時動手：打開一個早就超過門檻的對話串來看，不會突然送出交接請求。
     // 每串一次；被壓縮、降到門檻以下後重新算。
     const overSeen = {};   // cid → 打開時就已經做完的那一則
+    const turnDone = last => !!last && last.sender === 'assistant' && NORMAL_STOP.includes(last.stop_reason) && state.live !== 'running';
+    function markSeen(cid, last) { if (!(cid in overSeen)) overSeen[cid] = turnDone(last) ? last.uuid : ''; } // 等別的瀏覽器時也要記，接手才知道是不是親眼看到的
     function handleOver(cid, last) {
-        const L = state.last, o = opts();
-        const done = last && last.sender === 'assistant' && NORMAL_STOP.includes(last.stop_reason) && state.live !== 'running';
-        if (!(cid in overSeen)) overSeen[cid] = done ? last.uuid : '';
+        const L = state.last, o = opts(), done = turnDone(last);
+        markSeen(cid, last);
         if (L.pct < o.thr) { if (load('over:' + cid, 0)) save('over:' + cid, 0); return false; }
         if (!done || last.uuid === overSeen[cid] || !autoHandoffOn(o) || load('over:' + cid, 0) || load('await:' + cid, 0)) return false;
         const ed = document.querySelector(SEL.input);
@@ -1177,7 +1223,7 @@
         // v0.15.1：標籤固定寬、只放百分比（使用者：跟交接鈕一樣大）。原本接在後面的補充字改放提示：
         // 建議換串另有藍色外框、自動暫停另有底部燈帶流光
         setTxt(Math.round(L.pct * 100) + '%');
-        const extra = [L.over ? tr('已到停止門檻，該歸檔交接了') : '', L.switchWorth ? tr('Claude 建議換串') : '', isPaused() ? tr('自動觸發已暫停') : gate() === 'stale' ? tr('不自動（超過 {n} 天）', { n: CFG.STALE_DAYS }) : ''].filter(Boolean);
+        const extra = [L.over ? tr('已到停止門檻，該歸檔交接了') : '', L.switchWorth ? tr('Claude 建議換串') : '', isPaused() ? tr('自動觸發已暫停') : gate() === 'stale' ? tr('不自動（超過 {n} 天）', { n: CFG.STALE_DAYS }) : otherBrowser(L.cid) ? tr('由 {b} 自動動作，這邊待命', { b: state.own.br }) : ''].filter(Boolean);
         el.title = (extra.length ? extra.join(tr('・')) + '\n' : '') + tr('點一下看詳細資料');
         paint(L.pct >= opts().thr ? 'high' : L.pct >= CFG.WARN_PCT ? 'warn' : L.switchWorth ? 'sug' : 'normal');
         renderStrip(L.pct >= opts().thr ? 'red' : L.pct >= CFG.WARN_PCT ? 'yellow' : L.switchWorth ? 'blue' : null);
@@ -1431,11 +1477,13 @@
         const sec = uiDiv('ccm-ui-sec ccm-sec-pause');
         // v0.15.4：自動續做沒有自己的開關，標題段併進總開關（使用者 2026-12-15）；續做進度改在這裡的狀態字
         const L = state.last || {};
-        const st = !on ? tr('已暫停') : L.continuing ? tr('續做中・已自動 {n} 次', { n: L.autoN || 0 }) : tr('運作中');
+        const st = !on ? tr('已暫停') : !g && L.cid && otherBrowser(L.cid) ? tr('待命') : L.continuing ? tr('續做中・已自動 {n} 次', { n: L.autoN || 0 }) : tr('運作中');
         sec.append(uiHead(tr('自動觸發'), st, toggle(on, false, v => setPaused(!v), tr('自動觸發'))));
         sec.append(on ? uiSmall(tr('總開關：關掉後續做、交接、自動允許授權、補送、重置後繼續都會停著，打開後接著做；Tampermonkey 選單也能切換'))
                       : uiSmall(tr('所有自動動作都停著；每個分頁、重新整理後都維持暫停，要你自己打開'), true));
         if (on && g === 'stale') sec.append(uiSmall(tr('這串最後一則超過 {n} 天，腳本不自動；送出新訊息後恢復', { n: CFG.STALE_DAYS }), true));
+        // v0.18.0：這邊沒動作時要看得出原因
+        if (on && !g && L.cid && otherBrowser(L.cid)) sec.append(uiSmall(state.own.paused ? tr('最後一則是從 {b} 送的，那邊暫停中，這邊不接手', { b: state.own.br }) : tr('最後一則是從 {b} 送的，由那邊自動動作；{n} 分鐘沒動才由這邊接手', { b: state.own.br, n: CFG.TAKEOVER_MS / 60000 })));
         return sec;
     }
     function autoSections() {
@@ -1578,14 +1626,17 @@
     let lastDark = null;
     setInterval(() => { const dk = isDark(); if (dk !== lastDark) { lastDark = dk; if (el && el.isConnected) render(); const hb = document.querySelector('.cho-btn'); if (hb) hb.classList.toggle('ccm-dark', dk); renderPanel(); } }, 1000);
     setInterval(() => { if (location.pathname !== lastPath) { lastPath = location.pathname; state.last = null; state.pageAt = Date.now(); render(); if (CHAT_RE.test(lastPath)) scheduleRefresh(); } }, 1000);
-    // ── 8. 送出時在訊息尾端附用量標記：[ctx 47%・47.2萬] ──
+    // ── 8. 送出時在訊息尾端附用量標記：[ctx 47%・47.2萬・Firefox] ──
     // Claude 在 claude.ai 遠端工作階段看不到 hook、也送不了 /context；附在使用者訊息裡是它每輪唯一讀得到的地方。
     // 做法：攔下送出（Enter、送出鈕）→ 游標移到尾端、新段落插入標記 → 下一格再按一次送出鈕（帶旗標放行）。
     // 不在攔截當下直接放行：ProseMirror 讀 DOM 變動是非同步的，同一個事件裡送出可能送到加標記前的內容。
     // 以 / 開頭的不加（/context 這類本機指令，加了會變成一般訊息）；已經有標記、還沒有估算值時也不加。
-    const TAG_RE = /\[ctx \d+%(?:・[\d.]+萬| · [\d.]+k)\]\s*$/;
     let passSend = false;
-    function tagText() { const L = state.last; return L ? '[ctx ' + Math.round(L.pct * 100) + '%' + (TOOLS.lang() === 'en' ? ' · ' + Math.round(L.C / 1e3) + 'k]' : '・' + (L.C / 1e4).toFixed(1) + '萬]') : ''; }
+    // v0.18.0：多附瀏覽器與暫停（TAG_RE 在第 0b 節）：[ctx 47%・47.2萬・Firefox・暫停]
+    function tagText() {
+        const L = state.last, en = TOOLS.lang() === 'en', sep = en ? ' · ' : '・'; if (!L) return '';
+        return '[ctx ' + [Math.round(L.pct * 100) + '%', en ? Math.round(L.C / 1e3) + 'k' : (L.C / 1e4).toFixed(1) + '萬', BROWSER].concat(isPaused() ? [en ? 'paused' : '暫停'] : []).join(sep) + ']';
+    }
     function shouldTag(ed) {
         if (!CFG.TAG_ON_SEND || passSend || state.autoPending || !ed || !CHAT_RE.test(location.pathname)) return false;
         if (isOldTitle()) return false; // v0.9.0：已交接的舊串只是翻資料，用量沒有意義，不附標記
@@ -3720,7 +3771,7 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
             const M = TOOLS.meter; if (!M || !M.opts().autoAllow) return;
             const cm = location.pathname.match(CHAT); if (!cm) return;
             // v0.9.0：過總閘（暫停時授權卡停著等使用者自己按）；同一串開兩個分頁時，只讓拿著鎖的那邊按（兩邊都按可能按到下一張卡）
-            if (M.gate() || M.otherHolds(cm[1])) return;
+            if (M.gate() || M.otherHolds(cm[1]) || M.otherBrowser(cm[1])) return;
             // v0.5.2：照真實授權卡（2026-11-14 錄到）用屬性找：[data-approval-allow] 裡有「一律允許此網站」（含 [data-approval-lasting]）與「允許一次」（button[data-approval-primary]），旁邊的拒絕鈕 aria-keyshortcuts=Escape
             for (const g of document.querySelectorAll('[data-approval-allow]')) {
                 if (g.closest(OWN)) continue;
