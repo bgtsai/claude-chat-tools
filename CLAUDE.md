@@ -11,7 +11,7 @@ claude.ai 的 Tampermonkey 腳本，只有一個檔案 `ClaudeChatTools.user.js`
 ## 改版流程
 1. 先讀知識庫 33 號；改介面再讀 03 號第㉔節。
 2. 私人 repo `bgtsai/userscript-debug-shells` 的 `dev.js start`，只改隔壁 `claude-chat-tools-dev` 裡的腳本，`dev.js push` 推 `dev`；全部測完、使用者同意才 `dev.js finish`。這個 repo 要完整 clone。
-3. claude.ai 上由使用者從 Tampermonkey 選單按「開始除錯」，Claude 不能自己啟動；Claude in Chrome 在 claude.ai 跑不了 JS，用截圖核對左下角標籤的版本與指紋。
+3. claude.ai 上由使用者從 Tampermonkey 選單按「開始除錯」，Claude 不能自己啟動；Claude in Chrome 在 claude.ai 跑不了 JS，用截圖核對左下角標籤的版本與指紋。**結束由 Claude 做**：到控制頁送 `off`，claude.ai 分頁重新整理就恢復正式版（2026-12-16 實機驗過），不用請使用者按。
 4. 改 `UI_CSS` 時，知識庫 `_templates/ui/scheme-A/` 與 03 方案庫 A 一起改。
 
 ## 結構
@@ -30,7 +30,6 @@ claude.ai 的 Tampermonkey 腳本，只有一個檔案 `ClaudeChatTools.user.js`
 - 收到 `〔自動〕停：…` 且第二行要準備交接時，或收到 `〔自動〕請歸檔、準備交接內容…`（使用者按了交接鈕）時：歸檔、寫交接、推送，然後回覆裡寫一行 `〔交接就緒〕開場白 <N> 字`，下面接**唯一一個**程式碼區塊放開場白；N 是區塊內文的字數（Python `len()`，不含 ``` 那兩行）。整則回覆只能有這一個程式碼區塊。
 
 ## 待辦與還沒驗的
-- 結束除錯後恢復正式版：等使用者按選單「結束除錯，換回正式版」確認。
 - 換串成本實測（交接前後量新舊串的工具呼叫成本）還沒做；目前人工記在知識庫 `_pending/換串成本紀錄.md`。
 - 額度用完時送出的訊息在 claude.ai 的實際樣子，補送的偵測條件有一部分是推測。
 
