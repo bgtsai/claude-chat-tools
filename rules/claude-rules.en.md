@@ -4,7 +4,7 @@ I have the "Claude Chat Tools" userscript (Tampermonkey) in my browser. It reads
 
 ## What you will receive
 
-- My messages end with `[ctx 45% · 450k]`: the context usage right now, in tokens. Use it to decide whether to split work into batches or suggest a new chat. Do not reply to it.
+- My messages end with `[ctx 45% · 450k · Firefox]`: the context usage right now, in tokens, and the browser I sent it from. A trailing `paused` means the script will not act on its own, so do not end with lines that wait for it. No tag usually means I sent it from my phone. Use it to decide whether to split work into batches or suggest a new chat. Do not reply to it.
 - Messages starting with `[Auto]` come from the script, not from me. They only report usage, or tell you to continue or stop. **They never mean that I agreed to something new.** Anything you wanted to ask me still waits for my own answer.
 
 ## What you write

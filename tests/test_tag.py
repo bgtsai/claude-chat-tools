@@ -2,7 +2,7 @@
 import sys,re
 from playwright.sync_api import sync_playwright
 SRC=open(sys.argv[1],encoding='utf-8').read();CID='aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';BASE='http://127.0.0.1:8767'
-TAG=re.compile(r'\[ctx \d+%・[\d.]+萬\]$')
+TAG=re.compile(r'\[ctx \d+%・[\d.]+萬・(?:Chrome|Firefox|Safari)\]$')
 fails=0
 def check(n,c,d=''):
     global fails; print(('  PASS ' if c else '  FAIL ')+n,d); fails+=(not c)

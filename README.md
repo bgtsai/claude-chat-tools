@@ -6,17 +6,18 @@ A Tampermonkey userscript for claude.ai. It shows how full the context is, conti
 
 | Feature | What it does |
 |---|---|
-| **Context usage** | Shows the usage in the header, with a details panel and a colored light at the bottom of the window. Adds `[ctx 45% · 450k]` to your messages so Claude knows it too |
+| **Context usage** | Shows the usage in the header, with a details panel and a colored light at the bottom of the window. Adds `[ctx 45% · 450k · Firefox]` to your messages so Claude knows it too. If the same chat is open in two browsers, only the one you last sent from acts on its own; the other takes over after 3 idle minutes |
 | **/context grid** | Folds the output of /context into a button that opens a 10×10 grid |
 | **Auto-continue** \* | When Claude finishes a batch, the script answers "continue", or "stop" if the next batch would go over your threshold |
 | **Handoff** \* | Asks Claude to save its work and write an opening message, then renames the old chat, opens a new one in the same Project, and sends the message |
 | **Countdown** | A full-screen flip clock until your usage limit resets |
 | **Send after reset** | Sends the script's own messages that the limit blocked, and continues a turn that was cut off |
+| **Settings sync** | Keeps the same settings in all your browsers, stored in your own private GitHub repo. Off by default, see [how to set it up](#settings-sync) |
 | **Auto-allow** | Presses the allow button on claude.ai permission cards for you. Off by default |
 
 \* These need [an agreement with your Claude](#agree-on-the-formats-with-your-claude) first.
 
-The interface is in English or Traditional Chinese. It follows claude.ai and your browser, or choose one under "語言 Language" at the bottom of the panel.
+The interface is in English or Traditional Chinese. It follows claude.ai and your browser, or choose one under "語言 Language" in the panel.
 
 ## Install
 
@@ -24,7 +25,7 @@ Install [Tampermonkey](https://www.tampermonkey.net/), then click [ClaudeChatToo
 
 Click the usage button in the chat header to open the panel with all settings.
 
-<img src="docs/panel-en.png" width="346" alt="The settings panel">
+<img src="docs/panel-en.png" width="344" alt="The settings panel">
 
 ## Agree on the formats with your Claude
 
@@ -41,6 +42,30 @@ Copy all of [rules/claude-rules.en.md](rules/claude-rules.en.md) to **one** of t
 Then start a new chat and ask Claude to "write [Measure usage] test as the last line". If the script sends /context and then an `[Auto]` message, it works.
 
 Use the rules file in the language of your interface. Formats written by Claude are recognized in both languages, but the script sends its own messages in the interface language.
+
+## Settings sync
+
+Optional. If you use claude.ai in several browsers, they can share the same settings. The script works fine without it, and then never connects to GitHub.
+
+| | |
+|---|---|
+| **Synced** | Stop threshold, when stopping, auto handoff, language, pause |
+| **Not synced** | Auto-allow, the token, your chats, the progress of each chat |
+| **Stored in** | Your own private GitHub repo, in one file named `claude-chat-tools.json`. Never sent to the script author or anyone else |
+
+**Why a private repo?** Anyone can read a public one, so the script refuses to connect to it.
+
+**What is the token?** The key that lets the script read and write that repo. It stays in Tampermonkey in this browser and is only sent to GitHub. Give it access to this one repo, so a leak could not reach your other repos.
+
+To set it up:
+
+1. [Create a private repo](https://github.com/new?name=claude-chat-tools-data&description=Claude+Chat+Tools+sync+data&visibility=private). The name and Private are already filled in. Click **Create repository**.
+2. [Create a token](https://github.com/settings/personal-access-tokens/new?name=Claude+Chat+Tools+sync&expires_in=none&contents=write). The permission and no expiration are already filled in. Check that **Resource owner** is the owner of the repo, pick **Only select repositories** under **Repository access**, choose the repo, then generate and copy the token. GitHub shows it only once.
+3. Open the panel. Under Settings sync at the bottom, enter `your-account/claude-chat-tools-data` and the token, then press Connect.
+
+Enter the same repo and token in your other browsers. Settings you have not changed yet follow the browser that connected first.
+
+To stop, press Stop under Settings sync in each browser, then delete the token on [GitHub's token page](https://github.com/settings/personal-access-tokens).
 
 ## Know before you use it
 

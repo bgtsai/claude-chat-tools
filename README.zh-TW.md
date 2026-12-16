@@ -6,17 +6,18 @@ claude.ai 的 Tampermonkey 腳本。顯示對話空間用了多少、讓大工�
 
 | 功能 | 做什麼 |
 |---|---|
-| **上下文用量** | 頁首顯示用量，點開有詳細面板，視窗底部有燈帶。送出訊息時附上 `[ctx 45%・45.0萬]`，讓 Claude 也知道 |
+| **上下文用量** | 頁首顯示用量，點開有詳細面板，視窗底部有燈帶。送出訊息時附上 `[ctx 45%・45.0萬・Firefox]`，讓 Claude 也知道。同一個對話在兩個瀏覽器都開著時，只有最後送訊息的那個自動動作，3 分鐘沒動才由另一個接手 |
 | **/context 方格圖** | 把 /context 的輸出收成按鈕，點開是 10×10 方格 |
 | **自動續做** \* | Claude 做完一批後，腳本自動回「繼續」；下一批會超過你設的門檻時，改回「停」 |
 | **交接** \* | 請 Claude 歸檔並寫好開場白，接著把舊對話串改名、在同一個 Project 開新對話串，再送出開場白 |
 | **額度重置倒數** | 全螢幕翻頁鐘，倒數到額度重置 |
 | **重置後補送** | 補送因額度用完而送不出去的自動訊息，並讓被切斷的那一輪接著做 |
+| **設定同步** | 讓你的每個瀏覽器用同一套設定，存在你自己的 GitHub 私人 repo。預設關閉，[設定方法](#設定同步) |
 | **自動允許授權** | 代你按 claude.ai 授權卡上的允許，預設關閉 |
 
 \* 要先[跟你的 Claude 約定格式](#跟你的-claude-約定格式)。
 
-介面有繁體中文和英文，會跟著 claude.ai 與瀏覽器的語言，也可以在面板最下面的「語言 Language」自己選。
+介面有繁體中文和英文，會跟著 claude.ai 與瀏覽器的語言，也可以在面板的「語言 Language」自己選。
 
 ## 安裝
 
@@ -24,7 +25,7 @@ claude.ai 的 Tampermonkey 腳本。顯示對話空間用了多少、讓大工�
 
 點對話頁首的用量按鈕會打開面板，所有設定都在裡面。
 
-<img src="docs/panel-zh-TW.png" width="346" alt="設定面板">
+<img src="docs/panel-zh-TW.png" width="344" alt="設定面板">
 
 ## 跟你的 Claude 約定格式
 
@@ -41,6 +42,30 @@ claude.ai 的 Tampermonkey 腳本。顯示對話空間用了多少、讓大工�
 放好之後，開一個新對話串，請 Claude「在最後一行寫〔量用量〕測試」。腳本接著送出 /context，再送一則〔自動〕訊息，就代表成功了。
 
 規則檔請選跟介面同一種語言的。Claude 寫的格式兩種語言都認得，但腳本自己送出的訊息會用介面的語言。
+
+## 設定同步
+
+可做可不做。你在好幾個瀏覽器使用 claude.ai 時，可以讓它們用同一套設定。不設定也能正常使用，而且腳本完全不會連線到 GitHub。
+
+| | |
+|---|---|
+| **會同步** | 停止門檻、停下來時、自動交接、語言、暫停 |
+| **不會同步** | 自動允許授權、權杖、對話內容、每個對話串的進度 |
+| **存在哪裡** | 你自己的 GitHub 私人 repo，一個叫 `claude-chat-tools.json` 的檔案。不會傳給腳本作者或其他人 |
+
+**為什麼要私人 repo？** 公開的 repo 誰都看得到，所以腳本會拒絕連線到公開 repo。
+
+**權杖（token）是什麼？** 讓腳本讀寫那個 repo 的鑰匙。它存在這個瀏覽器的 Tampermonkey 裡，只會送給 GitHub。產生時只開放這一個 repo，萬一外流，影響也只到這個 repo。
+
+設定方法：
+
+1. [建立私人 repo](https://github.com/new?name=claude-chat-tools-data&description=Claude+Chat+Tools+sync+data&visibility=private)。名稱和「私人」都已填好，按 **Create repository**。
+2. [產生權杖](https://github.com/settings/personal-access-tokens/new?name=Claude+Chat+Tools+sync&expires_in=none&contents=write)。權限和不過期都已填好。確認 **Resource owner** 是 repo 的擁有者，在 **Repository access** 選 **Only select repositories**，再選剛才的 repo，然後產生並複製。權杖只會顯示一次。
+3. 打開面板，在最下面的「設定同步」填 `你的帳號/claude-chat-tools-data` 和權杖，按「連線」。
+
+其他瀏覽器在面板填同一組 repo 和權杖。第一次連線時，還沒改過的設定會以先連線的瀏覽器為準。
+
+不想用了，就在每個瀏覽器的面板按「停止同步」，再到 [GitHub 的權杖頁](https://github.com/settings/personal-access-tokens)刪掉權杖。
 
 ## 使用前先知道
 
