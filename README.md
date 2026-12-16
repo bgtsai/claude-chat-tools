@@ -1,6 +1,6 @@
 # Claude 對話工具（claude-chat-tools）
 
-claude.ai 的 Tampermonkey 腳本，四支合成一支：
+claude.ai 的 Tampermonkey 腳本，四支合成一支。續做與換串的功能要先[跟你的 Claude 約定格式](#跟你的-claude-約定格式)：
 
 - **上下文用量**：頁首顯示用量、詳細面板、視窗底部燈帶，送出訊息時附 `[ctx NN%・X萬]`
 - **/context 方格圖**：把 /context 的輸出收成按鈕，點開是 10×10 方格
@@ -29,3 +29,23 @@ v0.9.0 起腳本宣告了 `@grant`（Tampermonkey 選單要用），更新時 Ta
 裝好 Tampermonkey 後點：[ClaudeChatTools.user.js](https://raw.githubusercontent.com/bgtsai/claude-chat-tools/main/ClaudeChatTools.user.js)
 
 裝好後請移除舊的四支：Claude 上下文用量、Claude /context 用量方格圖、Claude 交接對話串、Claude 額度冷卻翻頁鐘（不移除會出現兩個翻頁鐘）。翻頁鐘的深淺主題原本存在 Tampermonkey 裡，合併後要在翻頁鐘右上角重選一次。
+
+## 跟你的 Claude 約定格式
+
+只看用量、方格圖、翻頁鐘的話，裝好就能用，不用約定。**自動續做、〔量用量〕、建議交接、自動開新對話串**要靠 Claude 在回覆裡寫固定格式，腳本才認得出來，而 Claude 自己不會知道這些格式。
+
+把 [rules/claude-rules.zh-TW.md](rules/claude-rules.zh-TW.md) 整份複製，放到下面**其中一個**地方：
+
+| 放哪裡 | 適合 |
+|---|---|
+| Claude Project 的指示 | 建議。腳本會在同一個 Project 開新對話串，新的那一串也會自動帶著約定 |
+| 你 repo 根目錄的 `CLAUDE.md` | 每次都會載入同一個 repo 的工作 |
+| 對話的第一則訊息 | 先試一次看看。換到新對話串後要再貼一次，或請 Claude 把它寫進開場白 |
+
+放好之後，開一個新對話串請 Claude「在最後一行寫〔量用量〕測試」。腳本接著送出 /context，再補送一則〔自動〕訊息，就代表約定成功了。
+
+使用前先知道：
+
+- 〔自動〕訊息是用你的身分送出的。約定裡寫明 Claude 不能把它當成你的同意，但這靠 Claude 遵守，腳本擋不住。
+- 「自動允許授權」會代替你按下允許，預設是關的。打開前先確認你信任這個對話串裡 Claude 會做的事。
+- 隨時可以從 Tampermonkey 選單或面板的「自動觸發」全部暫停。
