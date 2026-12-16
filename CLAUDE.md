@@ -23,7 +23,8 @@ claude.ai 的 Tampermonkey 腳本，只有一個檔案 `ClaudeChatTools.user.js`
 ## 結構
 - 模組之間用外層的 `TOOLS`：`TOOLS.meter`（用量：state、opts、load/save、requestHandoff）、`TOOLS.handover.run(text, {auto})`、`TOOLS.cooldown`（翻頁鐘）、`TOOLS.hdr()`（找頁首的標題與 ⋯；claude.ai 改版掛不上時先看這裡）。
 - 有 `@grant`，整支在沙盒裡：攔 fetch、掛除錯物件都走 `PAGE`（unsafeWindow）。
-- 所有自動動作先過總閘 `gate()`（暫停、(old)、超過 14 天）與 `takeLock`（同一串兩個分頁），再進 `runAutos`。新的自動動作也要走這條；送訊息一律用 `fillSend()`。
+- 所有自動動作先過總閘 `gate()`（暫停、(old)、超過 14 天）、`ownerWait()`（別的瀏覽器負責這串）與 `takeLock`（同一個瀏覽器的兩個分頁），再進 `runAutos`。新的自動動作也要走這條；送訊息一律用 `fillSend()`。
+- 兩個瀏覽器同開一串（v0.18.0）：`localStorage` 互相看不到，所以看對話裡最後一則有標記的使用者訊息是哪個瀏覽器送的，只有它自動動作；停 3 分鐘（`TAKEOVER_MS`）沒動才由另一個接手。標記寫暫停就不接手；送出後才按的暫停，另一邊看不到。整串都是舊格式標記時不限制。
 - 面板與頁首的樣式只有 `UI_CSS` 一份：用現成 class 與 token，不寫 inline 顏色；不在執行時量寬度（v0.15.2 因此出過錯）。
 - `handleOver()` 只在「這個分頁親眼看到那一輪做完」時代送交接，打開早就超過門檻的舊串不會突然送出。
 - 設定與狀態在 localStorage `ccm:` 前綴。查問題先看 `ccm:opt`（設定）、`ccm:compactLog`（每次壓縮前的用量）、`await:<cid>`（在等交接）、`over:<cid>`（到門檻已代送過）。
@@ -39,6 +40,7 @@ claude.ai 的 Tampermonkey 腳本，只有一個檔案 `ClaudeChatTools.user.js`
 `cd tests && python3 server.py &`，再一支一支跑 `python3 <測試>.py ../ClaudeChatTools.user.js`。例外：`test_handover.py` 的參數是引擎名（`chromium firefox`），腳本固定讀上一層的檔案。
 - 測試共用 server.py 的狀態，**一律依序跑**；`test_auto.py` 兩個引擎都會跑，要留 10 分鐘以上。
 - 測還沒轉正的版本：把 `tests/` 與 `dev` 的腳本複製到同一個暫存資料夾再跑。
+- `test_browsers.py`（兩個瀏覽器同開一串）一定同時用 Chromium 與 Firefox，約 2 分半；壞版 13 個。
 - 只跑一個引擎：多數支援 `ENGINES=chromium`；`test_gate.py`、`test_resume.py` 把引擎名接在腳本路徑後面；`test.py`、`test_ui.py`、`test_tag.py`、`test_cool.py`、`test_auto.py`、`test_grid.py` 固定兩個引擎。
 - 沒有 Firefox：`python3 -m playwright install firefox`。
 - 新規則要用改壞的版本反證（部分測試最後一個參數是壞版名稱，清單在各檔的 `MUT`）。

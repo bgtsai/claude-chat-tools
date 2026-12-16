@@ -60,12 +60,12 @@ with sync_playwright() as p:
     # 用量標記
     pg = page(br, plain); ed = '[data-testid=chat-input]'
     pg.click(ed); pg.keyboard.type('hello'); pg.keyboard.press('Enter'); pg.wait_for_timeout(500)
-    s = sent(pg); check('英文用量標記', len(s) == 1 and re.search(r'^hello\s+\[ctx 30% · 300k\]$', s[0].strip()), str(s))
+    s = sent(pg); check('英文用量標記', len(s) == 1 and re.search(r'^hello\s+\[ctx 30% · 300k · (?:Chrome|Firefox|Safari)\]$', s[0].strip()), str(s))
     pg.click(ed); pg.keyboard.type('again [ctx 30% · 300k]'); pg.keyboard.press('Enter'); pg.wait_for_timeout(500)
     check('已有英文標記就不重複附', sent(pg)[-1].count('[ctx') == 1, str(sent(pg))); pg.context.close()
     # 格式：英文介面
     pg = page(br, base(('assistant', 'ok\n[Continue] Next batch: tests; estimate 80k; 2 batches left')))
-    pg.wait_for_timeout(1500); s = sent(pg); check('英文續做 → 自動繼續', len(s) == 1 and s[0].startswith('[Auto] Continue (no. 1).') and '[ctx 30% · 300k]' in s[0] and not CJK.search(s[0]), str(s)); pg.context.close()
+    pg.wait_for_timeout(1500); s = sent(pg); check('英文續做 → 自動繼續', len(s) == 1 and s[0].startswith('[Auto] Continue (no. 1).') and re.search(r'\[ctx 30% · 300k · [A-Za-z]+\]', s[0]) and not CJK.search(s[0]), str(s)); pg.context.close()
     pg = page(br, base(('assistant', 'ok\n[Continue] Next batch: tests; estimate 250k; 2 batches left')))
     pg.wait_for_timeout(5500); s = [x for x in sent(pg) if x != '/context']; check('英文超過門檻 → 停', len(s) == 1 and s[0].startswith('[Auto] Stop: now 30%, about 55% after the next batch, over the 50% threshold.') and not CJK.search(s[0]), str(s)); pg.context.close()
     pg = page(br, base(('assistant', 'ok\n[Continue] Next batch: tests; estimate 30k; 1 batch left')))

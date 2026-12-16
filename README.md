@@ -6,7 +6,7 @@ A Tampermonkey userscript for claude.ai. It shows how full the context is, conti
 
 | Feature | What it does |
 |---|---|
-| **Context usage** | Shows the usage in the header, with a details panel and a colored light at the bottom of the window. Adds `[ctx 45% · 450k]` to your messages so Claude knows it too |
+| **Context usage** | Shows the usage in the header, with a details panel and a colored light at the bottom of the window. Adds `[ctx 45% · 450k · Firefox]` to your messages so Claude knows it too. If the same chat is open in two browsers, only the one you last sent from acts on its own; the other takes over after 3 idle minutes |
 | **/context grid** | Folds the output of /context into a button that opens a 10×10 grid |
 | **Auto-continue** \* | When Claude finishes a batch, the script answers "continue", or "stop" if the next batch would go over your threshold |
 | **Handoff** \* | Asks Claude to save its work and write an opening message, then renames the old chat, opens a new one in the same Project, and sends the message |

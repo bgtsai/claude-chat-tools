@@ -10,7 +10,7 @@ walk.simple(ast, { VariableDeclarator(x) { if (x.id.name === 'EN') en = x.init; 
 const EN = Object.fromEntries(en.properties.map(p => [p.key.value, p.value.value]));
 const miss = [], bare = [];
 // 不翻譯的：協定文字、腳本名稱、存檔用的識別值、兩種語言並列的標題、中文專用的格式
-const KEEP = new Set(['Claude 對話工具', '〔自動〕', '伺服器', '繼續', '額度已重置', '語言 Language', '中文', '萬]', ' 萬', '・', '日', '一', '二', '三', '四', '五', '六']);
+const KEEP = new Set(['Claude 對話工具', '〔自動〕', '伺服器', '繼續', '額度已重置', '語言 Language', '中文', '萬', '暫停', ' 萬', '・', '日', '一', '二', '三', '四', '五', '六']);
 walk.ancestor(ast, {
     Literal(x, _, anc) {
         if (x.regex || typeof x.value !== 'string' || !ZH.test(x.value) || (x.start > en.start && x.end < en.end)) return;
