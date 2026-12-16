@@ -2,7 +2,7 @@
 // @name         Claude 對話工具【除錯用】
 // @name:en      Claude Chat Tools【除錯用】
 // @name:zh-TW   Claude 對話工具【除錯用】
-// @version      4.0.0.2
+// @version      4.0.0.3
 // @updateURL    https://github.com/bgtsai/claude-chat-tools/raw/refs/heads/dev/ClaudeChatTools.debug.user.js
 // @downloadURL  https://github.com/bgtsai/claude-chat-tools/raw/refs/heads/dev/ClaudeChatTools.debug.user.js
 // @description  平常待命，不影響正式版。啟動後執行 dev 分支上的最新版，正式版自動讓位。
@@ -11,18 +11,19 @@
 // @match        https://claude.ai/*
 // @grant        GM_registerMenuCommand
 // @grant        GM_unregisterMenuCommand
-// @grant        unsafeWindow
-// @run-at       document-start
-// @match        https://example.com/userscript-dev-shell
-// @grant        GM_xmlhttpRequest
 // @grant        GM_getValue
 // @grant        GM_setValue
+// @grant        GM_xmlhttpRequest
+// @grant        unsafeWindow
+// @connect      api.github.com
+// @run-at       document-start
+// @match        https://example.com/userscript-dev-shell
 // @grant        GM_addValueChangeListener
 // @connect      github.com
 // @connect      raw.githubusercontent.com
 // ==/UserScript==
 
-// -- Debug shell v4.0.0.2 (generated, do not edit) --
+// -- Debug shell v4.0.0.3 (generated, do not edit) --
 // Idle by default: no network, nothing on the page, the released script runs as usual.
 // Once started it takes over and the released script steps aside. Websites themselves have no way to start it.
 // While debugging it runs the last saved dev version, fetches the newest one, and reloads once if the content changed.
@@ -33,7 +34,7 @@ function __runDebugPayload() { eval(arguments[0]); }
 // When the site's Content Security Policy forbids eval, insert a page script carrying the site's own nonce instead; it also runs at once.
 // GM_ functions go in as arguments and are taken off window on the first line.
 // Only safe before the page's own code has started: a running page could intercept those functions, so in that case we refuse
-const __debugPayloadArgs = { GM_registerMenuCommand: typeof GM_registerMenuCommand === 'undefined' ? undefined : GM_registerMenuCommand, GM_unregisterMenuCommand: typeof GM_unregisterMenuCommand === 'undefined' ? undefined : GM_unregisterMenuCommand, GM_xmlhttpRequest: typeof GM_xmlhttpRequest === 'undefined' ? undefined : GM_xmlhttpRequest, GM_getValue: typeof GM_getValue === 'undefined' ? undefined : GM_getValue, GM_setValue: typeof GM_setValue === 'undefined' ? undefined : GM_setValue, GM_addValueChangeListener: typeof GM_addValueChangeListener === 'undefined' ? undefined : GM_addValueChangeListener, GM_info: typeof GM_info === 'undefined' ? undefined : GM_info, unsafeWindow: typeof unsafeWindow === 'undefined' ? undefined : unsafeWindow };
+const __debugPayloadArgs = { GM_registerMenuCommand: typeof GM_registerMenuCommand === 'undefined' ? undefined : GM_registerMenuCommand, GM_unregisterMenuCommand: typeof GM_unregisterMenuCommand === 'undefined' ? undefined : GM_unregisterMenuCommand, GM_getValue: typeof GM_getValue === 'undefined' ? undefined : GM_getValue, GM_setValue: typeof GM_setValue === 'undefined' ? undefined : GM_setValue, GM_xmlhttpRequest: typeof GM_xmlhttpRequest === 'undefined' ? undefined : GM_xmlhttpRequest, GM_addValueChangeListener: typeof GM_addValueChangeListener === 'undefined' ? undefined : GM_addValueChangeListener, GM_info: typeof GM_info === 'undefined' ? undefined : GM_info, unsafeWindow: typeof unsafeWindow === 'undefined' ? undefined : unsafeWindow };
 function __runPayloadInPage(code, policyMessage, self, blockedText) {
     const KEY = '__debug_shell_run__';
     const page = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
@@ -106,7 +107,7 @@ function __runPayloadInPage(code, policyMessage, self, blockedText) {
     };
     const started = readStarted();
     const active = !!started && !atControl && (started.by === 'menu' || !strictHere);
-    const state = { name: SCRIPT_NAME, shell: '4.0.0.2', active, mode: STRICT_EVERYWHERE ? 'strict' : 'normal', version: null, hash: null, status: active ? 'checking' : 'standby', error: null };
+    const state = { name: SCRIPT_NAME, shell: '4.0.0.3', active, mode: STRICT_EVERYWHERE ? 'strict' : 'normal', version: null, hash: null, status: active ? 'checking' : 'standby', error: null };
 
     // FNV-1a, 32 bit, same as build_shell.js --hash: proves that what runs is what was pushed
     function hashOf(text) {

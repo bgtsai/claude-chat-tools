@@ -3,7 +3,7 @@
 // @name:en      Claude Chat Tools
 // @name:zh-TW   Claude 對話工具
 // @namespace    https://github.com/bgtsai/claude-chat-tools
-// @version      0.18.1
+// @version      0.19.0
 // @description  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）
 // @description:en  Tools for claude.ai: context usage in the header, a grid view of /context, automatic handoff to a new chat, and a countdown until your usage limit resets
 // @description:zh-TW  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）
@@ -11,7 +11,11 @@
 // @match        https://claude.ai/*
 // @grant        GM_registerMenuCommand
 // @grant        GM_unregisterMenuCommand
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_xmlhttpRequest
 // @grant        unsafeWindow
+// @connect      api.github.com
 // @run-at       document-start
 // @homepageURL  https://github.com/bgtsai/claude-chat-tools
 // @downloadURL  https://raw.githubusercontent.com/bgtsai/claude-chat-tools/main/ClaudeChatTools.user.js
@@ -42,7 +46,7 @@
         return true;
     })()) return;
 
-    const TOOLS_VERSION = '0.18.0';
+    const TOOLS_VERSION = '0.19.0';
     const TOOLS = {}; // 模組之間的介面：handover.run（交接模組）、meter（用量模組的 state 與設定）
     // ════════ 介面語言（v0.17.0）════════
     // 程式裡照常寫中文，用 tr('中文') 包起來；EN 是唯一的英文對照表，{n} 這類是要填的值。少了翻譯就顯示中文，tests/test_i18n.js 會擋下來。
@@ -285,6 +289,30 @@
         '（{how}）：': ' ({how}): ',
         '代按失敗': 'failed',
         '[ClaudeChatTools] 自動允許：': '[ClaudeChatTools] Auto-allow:',
+        '[ClaudeChatTools] 設定同步失敗：': '[ClaudeChatTools] Settings sync failed:',
+        '權杖無效或已過期': 'The token is invalid or expired',
+        '權杖不能寫入這個 repo，Contents 要選 Read and write': 'The token can\'t write to this repo. Set Contents to Read and write',
+        '找不到 repo，或權杖沒有開放這個 repo': 'Can\'t find the repo, or the token doesn\'t include it',
+        '這個 repo 是公開的，請改用私人的': 'This repo is public. Use a private one',
+        'repo 裡的同步檔看不懂，沒有覆寫': 'Can\'t read the sync file in the repo. It was not overwritten',
+        '資料是較新版寫的，請先更新這個瀏覽器的腳本': 'The data was written by a newer version. Update the script in this browser',
+        '連不上 GitHub，會自動再試': 'Can\'t reach GitHub. It will retry',
+        'GitHub 暫時有問題，會自動再試': 'GitHub has a problem. It will retry',
+        'GitHub 要求晚一點再連，會自動再試': 'GitHub asked to wait. It will retry',
+        '別的瀏覽器正在寫入，會自動再試': 'Another browser is writing. It will retry',
+        '同步失敗：{e}': 'Sync failed: {e}',
+        '設定同步': 'Settings sync',
+        '同步失敗': 'failed',
+        '已同步 {t}': 'synced {t}',
+        '門檻、停下來時、自動交接、語言、暫停會跟其他瀏覽器一致；自動允許授權不同步': 'Keeps the threshold, when stopping, auto handoff, language and pause the same in your other browsers. Auto-allow is not synced',
+        '立即同步': 'Sync now',
+        '停止同步': 'Stop',
+        '帳號/私人 repo 名稱': 'owner/private-repo',
+        'GitHub 權杖（Contents 讀寫）': 'GitHub token (Contents read and write)',
+        '產生權杖': 'Create a token',
+        '連線中': 'Wait…',
+        '連線': 'Connect',
+        '請填 repo 與權杖': 'Enter the repo and the token',
         '代按失敗（卡片沒有消失）': 'failed (the card is still there)',
     };
     const tr = (zh, v) => {
@@ -434,6 +462,12 @@
         const v = load('lock:' + cid, null);
         return !!(v && v.tab === TAB);
     }
+    // v0.19.0：自動動作用這個，不直接用 takeLock——搶到鎖之後先抓一次別的瀏覽器改過的設定，剛好在那邊按了暫停就不動
+    async function autoLock(cid) {
+        if (!(await takeLock(cid))) return false;
+        await syncFresh();
+        return !gate();
+    }
     // ── 0b. 兩個瀏覽器同時開同一串（v0.18.0，使用者定案 2026-12-16）──
     // 上面的鎖存在 localStorage，只擋得住同一個瀏覽器的分頁；Firefox 與 Chrome 同開一串會各送一次（2026-12-16 在測試環境重現）。
     // 對話本身是兩邊都讀得到的：看最後一則「有標記」的使用者訊息是哪個瀏覽器送的，只有它自動動作。
@@ -477,7 +511,7 @@
         try { menuId = GM_registerMenuCommand(isPaused() ? tr('恢復自動觸發（目前暫停中）') : tr('暫停自動觸發'), () => setPaused(!isPaused())); } catch (e) { console.log(tr('[ClaudeChatTools] 註冊選單失敗'), e); }
     }
     function setPaused(v) {
-        save('paused', !!v);
+        save('paused', !!v); syncStamp('paused');
         onPausedChange();
     }
     function onPausedChange() {
@@ -662,9 +696,13 @@
         // v0.18.1：上次那則使用者訊息已經不在這條線上＝使用者回頭編輯或換了分支，用量變少是因為對話變短，不是壓縮
         const lastHuman = trunk.filter(m => m.sender === 'human').pop();
         const branched = !!(prev && prev.h && !trunk.some(m => m.uuid === prev.h));
+        // 伺服器偶爾會短暫回一個偏低的數字（2026-12-10 實際發生：41.6% → 26.8%，下一則又是 42%），被當成壓縮就會把門檻壓到 35%。
+        // 所以新紀錄先標 wait、不拿來定門檻；對話往下走之後再讀一次，還是低才算數，彈回去就刪掉
+        const l0 = load('compactLog', []), wi = l0.findIndex(e => e && e.wait && e.cid === cid && trunk.length > e.idx);
+        if (wi >= 0) { if (su.used < l0[wi].before * CFG.COMPACT_DROP) delete l0[wi].wait; else l0.splice(wi, 1); save('compactLog', l0); }
         if (prev && !branched && su.used < prev.used * CFG.COMPACT_DROP) {
             const log = load('compactLog', []);
-            log.push({ cid, idx: trunk.length, before: prev.used, beforeAt: prev.t, after: su.used, afterAt: now, win: su.max,
+            log.push({ cid, idx: trunk.length, wait: true, before: prev.used, beforeAt: prev.t, after: su.used, afterAt: now, win: su.max,
                 tools: Math.max(0, n - (prev.n || 0)), gap: now - prev.t >= CFG.GAP_RECHECK_MS, src: '伺服器',
                 grow: prev.est >= 0 ? Math.round(Math.max(0, est - prev.est) * k) : undefined, // 讀到 before 之後又長了多少（估算）；before ＋ grow 是壓縮點的上限
                 manual: trunk.slice(-6).some(m => m.sender === 'human' && textOf(m).trim().startsWith('/compact')) });
@@ -758,7 +796,7 @@
             if (w !== Infinity) takeTimer = setTimeout(scheduleRefresh, w + 500);
             return;
         }
-        if (!(await takeLock(cid)) || curCid() !== cid) return;
+        if (!(await autoLock(cid)) || curCid() !== cid) return;
         // v0.12.0：讀得到伺服器實際用量就不用自動送 /context 校正
         if (!autoFlow(cid, trunk, calib) && !(state.last && state.last.server)) maybeAutoContext(cid, trunk, pct, calib);
     }
@@ -869,7 +907,7 @@
         if (!force && pd.next && now < pd.next) return;
         state.retrying = true;
         try {
-            if (!(await takeLock(cid))) return;
+            if (!(await autoLock(cid))) return;
             const ok = C ? await C.canSend() : null;
             if (ok === false || (ok === null && C && C.blocked())) { pd.next = now + CFG.RESEND_RETRY_MS; save('pend:' + cid, pd); render(); return; }
             await refresh();
@@ -924,7 +962,7 @@
         try {
             const ok = await C.canSend();
             if (ok === false || (ok === null && C.blocked())) return;   // 還沒恢復：下一次輪詢再看
-            if (!(await takeLock(cid)) || curCid() !== cid) return;
+            if (!(await autoLock(cid)) || curCid() !== cid) return;
             if (typed) {
                 // 照使用者自己按送出那樣：點送出鈕，經過用量標記的攔截（加標記後再送）
                 const btn = document.querySelector(SEL.send); if (!btn) { state.err = tr('重置後送出：找不到送出鈕'); render(); return; }
@@ -998,7 +1036,7 @@
     // 舊紀錄沒有 grow、分不出真假：只在不會把門檻壓到預設以下時才採用
     const growOk = e => Number.isFinite(e.grow) ? e.grow / e.win <= CFG.COMPACT_MAX_GROW : e.before / e.win >= CFG.HIGH_PCT + CFG.COMPACT_MARGIN;
     function thrCap() {
-        const at = load('compactLog', []).filter(e => e && e.src === '伺服器' && !e.gap && !e.manual && e.tools <= CFG.COMPACT_MAX_TOOLS && e.before > 0 && e.win > 0 && growOk(e)).map(e => e.before / e.win);
+        const at = load('compactLog', []).filter(e => e && e.src === '伺服器' && !e.wait && !e.gap && !e.manual && e.tools <= CFG.COMPACT_MAX_TOOLS && e.before > 0 && e.win > 0 && growOk(e)).map(e => e.before / e.win);
         if (!at.length) return null;
         const min = Math.min(...at);
         return { at: min, thr: Math.max(CFG.THR_FLOOR, Math.floor((min - CFG.COMPACT_MARGIN) * 100 + 1e-9) / 100) };
@@ -1010,7 +1048,215 @@
         return o;
     };
     function setLang(v) { setOpt('lang', v); updateMenu(); }
-    const setOpt = (k, v) => { const o = load('opt', {}); o[k] = v; save('opt', o); render(); };
+    const setOpt = (k, v) => { const o = load('opt', {}); o[k] = v; save('opt', o); syncStamp(k); render(); };
+
+    // ── 4z. 設定跨瀏覽器同步（v0.19.0，使用者定案 2026-12-16）──
+    // 存在使用者自己的 GitHub 私人 repo 的一個 JSON 檔；沒設定就完全不連線。寫法照 Prompt Popout。
+    // 逐項記修改時間（ccm:optAt）、逐項合併，同一項以後改的為準；時間相同以遠端為準，所有瀏覽器才會看齊。
+    // 只有使用者親手改的那一項才更新時間，自動動作只讀不寫，所以舊值不會蓋掉別處剛改的。
+    // 不同步：權杖、自動允許授權（安全性，各瀏覽器自己開）、每串的進度與鎖、壓縮紀錄。
+    const SYNC = { FILE: 'claude-chat-tools.json', FORMAT: 'claude-chat-tools-sync', VERSION: 1, API: 'https://api.github.com',
+        PUSH_MS: 500,          // 停手多久後上傳（ms）：連按好幾下只傳一次
+        MIN_PULL_MS: 5000,     // 切回分頁時，離上次成功不到這麼久就不再抓（ms）
+        POLL_MS: 30000,        // 定時抓的間隔（ms），每個瀏覽器只由一個分頁做
+        LEASE_MS: 75000,       // 負責定時抓的分頁多久沒動就換人（ms）；背景分頁的計時器最慢約一分鐘一次，要比它長
+        RETRY_MS: 30000,       // 連不上時多久後再試（ms）
+        TIMEOUT_MS: 20000,     // 單一請求逾時（ms）
+        FRESH_WAIT_MS: 6000,   // 自動動作前最多等多久（ms）；抓不到就用本機現有的設定，不擋住自動流程
+        TRIES: 5, CONFLICT_MS: 400 };
+    const SYNC_TRANSIENT = ['network', 'timeout', 'server', 'rate', 'conflict']; // 等一下可能自己會好的錯誤
+    const isBool = v => typeof v === 'boolean';
+    const SYNC_OK = { thr: v => THR_OPTS.includes(v), onStop: v => ['draft', 'archive', 'handoff'].includes(v), autoHandoff: isBool, lang: v => ['auto', 'zh', 'en'].includes(v), paused: isBool };
+    const hasGM = typeof GM_getValue === 'function' && typeof GM_setValue === 'function' && typeof GM_xmlhttpRequest === 'function';
+    // 權杖存 GM 儲存：localStorage 網頁讀得到。不上傳、不寫進 log
+    const syncCfg = () => { const c = hasGM ? GM_getValue('sync', null) : null; return c && c.repo && c.token ? c : null; };
+    const syncStat = () => (hasGM && GM_getValue('syncStatus', null)) || {};
+    const sameCfg = (a, b) => !!a && !!b && a.repo === b.repo && a.token === b.token;
+    const syncErr = (code, wait) => Object.assign(new Error(code), { code, wait });
+    function syncStamp(k) {
+        if (!SYNC_OK[k]) return;
+        const at = load('optAt', {}); at[k] = Math.max(Date.now(), (at[k] || 0) + 1); save('optAt', at);
+        if (!syncCfg()) return;
+        clearTimeout(syncT.push); syncT.push = setTimeout(syncNow, SYNC.PUSH_MS);
+    }
+    const syncT = { push: 0, retry: 0 };
+    function syncLocal() {
+        const o = Object.assign({}, OPT_DEF, load('opt', {})), at = load('optAt', {}), out = {};
+        o.paused = isPaused();
+        for (const k in SYNC_OK) if (SYNC_OK[k](o[k])) out[k] = { v: o[k], at: at[k] || 0 };
+        return out;
+    }
+    // 純函式：遠端在前、保留看不懂的欄位與值（較新版寫的），新舊版本並存才不會互相洗掉
+    function syncMerge(local, remote) {
+        const out = Object.assign({}, remote);
+        for (const k in local) { const R = remote[k]; if (!R || !Number.isFinite(R.at) || local[k].at > R.at) out[k] = local[k]; }
+        return out;
+    }
+    function syncApply(items) {
+        const o = load('opt', {}), at = load('optAt', {}), was = isPaused(); let optCh = false;
+        for (const k in SYNC_OK) {
+            const x = items[k]; if (!x || !Number.isFinite(x.at) || !SYNC_OK[k](x.v)) continue;
+            if (k === 'paused') { if (x.v !== was) save('paused', x.v); }
+            else if (Object.assign({}, OPT_DEF, o)[k] !== x.v) { o[k] = x.v; optCh = true; }
+            at[k] = x.at;
+        }
+        if (JSON.stringify(at) !== JSON.stringify(load('optAt', {}))) save('optAt', at);
+        if (optCh) { save('opt', o); if (state.last) state.last.over = state.last.pct >= opts().thr; updateMenu(); render(); }
+        if (isPaused() !== was) onPausedChange();
+    }
+    // 一律走 GM_xmlhttpRequest：claude.ai 的 CSP 會擋網頁自己的 fetch
+    function ghReq(cfg, method, path, body) {
+        return new Promise((res, rej) => GM_xmlhttpRequest({
+            method, url: SYNC.API + path + (method === 'GET' ? '?t=' + Date.now() : ''), // GET 允許快取 60 秒，網址每次不同才拿得到新的
+            headers: { Authorization: 'Bearer ' + cfg.token, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'Content-Type': 'application/json' },
+            data: body ? JSON.stringify(body) : undefined, anonymous: true, timeout: SYNC.TIMEOUT_MS,
+            onload: res, onerror: () => rej(syncErr('network')), ontimeout: () => rej(syncErr('timeout')), onabort: () => rej(syncErr('network')),
+        }));
+    }
+    function ghErr(r) {
+        const s = r.status, h = r.responseHeaders || '', ra = h.match(/retry-after:\s*(\d+)/i), rs = h.match(/x-ratelimit-reset:\s*(\d+)/i);
+        if (s === 401) return syncErr('auth');
+        if (s === 429 || (s === 403 && (ra || /x-ratelimit-remaining:\s*0\b/i.test(h)))) return syncErr('rate', ra ? ra[1] * 1000 : rs ? rs[1] * 1000 - Date.now() : 0); // 照 GitHub 回的時間等
+        return syncErr(s === 403 ? 'forbidden' : s === 404 ? 'noRepo' : s >= 500 ? 'server' : 'http');
+    }
+    async function ghCheck(cfg) {
+        const r = await ghReq(cfg, 'GET', '/repos/' + cfg.repo);
+        if (r.status !== 200) throw ghErr(r);
+        if (JSON.parse(r.responseText).private !== true) throw syncErr('publicRepo');
+    }
+    const ghFile = cfg => '/repos/' + cfg.repo + '/contents/' + SYNC.FILE;
+    async function ghGet(cfg) {
+        const r = await ghReq(cfg, 'GET', ghFile(cfg));
+        if (r.status === 404) { await ghCheck(cfg); return { sha: null, doc: { items: {} } }; } // 分辨「檔案還沒建」與「repo 不存在或權杖看不到」
+        if (r.status !== 200) throw ghErr(r);
+        let j, doc;
+        try { j = JSON.parse(r.responseText); doc = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(j.content.replace(/\s/g, '')), c => c.charCodeAt(0)))); } catch (e) { throw syncErr('badFile'); }
+        if (!doc || doc.format !== SYNC.FORMAT || !doc.items || typeof doc.items !== 'object') throw syncErr('badFile'); // 看不懂的檔案不覆寫
+        if (!(doc.version <= SYNC.VERSION)) throw syncErr('newerFile');
+        return { sha: j.sha, doc };
+    }
+    async function ghPut(cfg, doc, sha) { // true＝寫入成功；false＝別的瀏覽器先寫了，要重抓合併
+        const bytes = new TextEncoder().encode(JSON.stringify(doc, null, 1));
+        const r = await ghReq(cfg, 'PUT', ghFile(cfg), Object.assign({ message: 'Claude Chat Tools sync', content: btoa(String.fromCharCode(...bytes)) }, sha ? { sha } : {}));
+        if (r.status === 200 || r.status === 201) return true;
+        if (r.status === 409 || (r.status === 422 && /sha/i.test(r.responseText || ''))) return false;
+        throw ghErr(r);
+    }
+    async function syncRound(cfg, connecting) {
+        for (let i = 0; i < SYNC.TRIES; i++) {
+            if (i) await new Promise(z => setTimeout(z, SYNC.CONFLICT_MS * i));
+            const R = await ghGet(cfg);
+            if (!connecting && !sameCfg(cfg, syncCfg())) return; // 等網路時使用者按了停止同步
+            // 讀本機、合併、寫回之間不可有 await：使用者剛改的才不會被舊資料蓋掉
+            const items = syncMerge(syncLocal(), R.doc.items);
+            syncApply(items);
+            if (R.sha && JSON.stringify(items) === JSON.stringify(R.doc.items)) return;
+            if (await ghPut(cfg, Object.assign({}, R.doc, { format: SYNC.FORMAT, version: SYNC.VERSION, items }), R.sha)) return;
+        }
+        throw syncErr('conflict');
+    }
+    let syncRun = null, syncAgain = false;
+    function syncSave(code, until) { const st = syncStat(); GM_setValue('syncStatus', code ? { okAt: st.okAt || 0, error: code, until: until || 0 } : { okAt: Date.now(), error: '' }); renderPanel(); }
+    // 同一頁一次只跑一輪；跑的途中又改了，結束後再跑一輪
+    function syncNow() {
+        clearTimeout(syncT.push); clearTimeout(syncT.retry);
+        if (!syncCfg()) return Promise.resolve();
+        if (syncRun) { syncAgain = true; return syncRun; }
+        syncRun = (async () => {
+            do {
+                syncAgain = false;
+                const cfg = syncCfg(); if (!cfg) return;
+                try { await syncRound(cfg); if (sameCfg(cfg, syncCfg())) syncSave(''); }
+                catch (e) {
+                    if (!sameCfg(cfg, syncCfg())) return;
+                    const code = e.code || 'unknown'; console.log(tr('[ClaudeChatTools] 設定同步失敗：'), code);
+                    const wait = Math.max(SYNC.RETRY_MS, e.wait || 0);
+                    syncSave(code, Date.now() + wait);
+                    if (SYNC_TRANSIENT.includes(code)) syncT.retry = setTimeout(syncNow, wait);
+                    return;
+                }
+            } while (syncAgain);
+        })().finally(() => { syncRun = null; });
+        return syncRun;
+    }
+    // 權杖失效這類要使用者處理的錯誤不重打；限流中也不追打，等上面排好的重試
+    const syncBlocked = () => { const { error: e, until } = syncStat(); return !!e && (e === 'rate' ? Date.now() < until : !SYNC_TRANSIENT.includes(e)); };
+    async function syncFresh() {
+        if (!syncCfg() || syncBlocked()) return;
+        await Promise.race([syncNow(), new Promise(z => setTimeout(z, SYNC.FRESH_WAIT_MS))]);
+    }
+    async function syncConnect(repo, token) { // 先確認真的能同步才存下來；回傳錯誤代碼，成功是空字串
+        const cfg = { repo, token };
+        if (syncRun) await syncRun;
+        try {
+            await ghCheck(cfg);
+            if (isPaused() && !load('optAt', {}).paused) syncStamp('paused'); // 舊版按的暫停沒有時間：不能因為連上同步就被解除
+            await syncRound(cfg, true);
+            GM_setValue('sync', cfg); syncSave(''); return '';
+        } catch (e) { return e.code || 'unknown'; }
+    }
+    function syncStop() { clearTimeout(syncT.push); clearTimeout(syncT.retry); GM_setValue('sync', null); GM_setValue('syncStatus', null); renderPanel(); }
+    function syncBack() {
+        if (document.hidden || !syncCfg() || syncBlocked() || Date.now() - (syncStat().okAt || 0) < SYNC.MIN_PULL_MS) return;
+        syncNow();
+    }
+    function syncPoll() {
+        if (!syncCfg() || syncBlocked()) return;
+        const v = load('syncPoll', null), now = Date.now();
+        if (v && v.tab !== TAB && now - v.t < SYNC.LEASE_MS) return;
+        save('syncPoll', { tab: TAB, t: now }); syncNow();
+    }
+    if (hasGM) {
+        document.addEventListener('visibilitychange', syncBack);
+        window.addEventListener('focus', syncBack);   // 兩個瀏覽器並排時分頁一直看得見，不會有 visibilitychange
+        window.addEventListener('online', syncBack);
+        setInterval(syncPoll, SYNC.POLL_MS);
+        whenReady(() => syncNow());
+    }
+    TOOLS.meter.syncFresh = syncFresh;
+    const SYNC_MSG = {
+        auth: () => tr('權杖無效或已過期'), forbidden: () => tr('權杖不能寫入這個 repo，Contents 要選 Read and write'), noRepo: () => tr('找不到 repo，或權杖沒有開放這個 repo'),
+        publicRepo: () => tr('這個 repo 是公開的，請改用私人的'), badFile: () => tr('repo 裡的同步檔看不懂，沒有覆寫'), newerFile: () => tr('資料是較新版寫的，請先更新這個瀏覽器的腳本'),
+        network: () => tr('連不上 GitHub，會自動再試'), timeout: () => tr('連不上 GitHub，會自動再試'), server: () => tr('GitHub 暫時有問題，會自動再試'), rate: () => tr('GitHub 要求晚一點再連，會自動再試'), conflict: () => tr('別的瀏覽器正在寫入，會自動再試'),
+    };
+    const syncText = code => (SYNC_MSG[code] || (() => tr('同步失敗：{e}', { e: code })))();
+    const parseRepo = t => (t.trim().match(/^(?:https?:\/\/)?(?:www\.)?(?:github\.com\/)?([\w-]+\/[\w.-]+?)(?:\.git)?\/*$/i) || [])[1] || '';
+    // 輸入框只建一次、面板重畫時重複使用：面板每輪都會重畫，重建的話打到一半的字會不見
+    let syncForm = null;
+    function syncSection() {
+        const s = uiDiv('ccm-ui-sec ccm-sec-sync'), cfg = syncCfg(), st = syncStat();
+        const t = st.okAt ? new Date(st.okAt) : null, hm = t ? String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0') : '';
+        s.append(uiHead(tr('設定同步'), !cfg ? tr('沒有開啟') : st.error ? tr('同步失敗') : tr('已同步 {t}', { t: hm })));
+        s.append(uiSmall(tr('門檻、停下來時、自動交接、語言、暫停會跟其他瀏覽器一致；自動允許授權不同步')));
+        if (cfg) {
+            if (st.error) s.append(uiSmall(syncText(st.error), true));
+            s.append(uiSmall(cfg.repo + ' · ' + cfg.token.slice(0, 4) + '…' + cfg.token.slice(-4)));
+            const r = uiDiv('ccm-ui-gap ccm-ui-ctl ccm-sync-btns'); r.append(uiBtn(tr('立即同步'), 'ccm-sync-now', () => syncNow()), uiBtn(tr('停止同步'), 'ccm-sync-stop', syncStop)); s.append(r);
+            return s;
+        }
+        if (!syncForm) {
+            const inp = c => { const x = document.createElement('input'); x.type = 'text'; x.className = 'ccm-ui-input ' + c; x.spellcheck = false; x.autocomplete = 'off'; // 用 text 不用 password，免得瀏覽器跳出儲存密碼
+                x.addEventListener('keydown', e => { if (e.key !== 'Escape') e.stopPropagation(); }); return x; };
+            syncForm = { repo: inp('ccm-sync-repo'), token: inp('ccm-sync-token'), msg: '', busy: false };
+        }
+        const F = syncForm;
+        F.repo.placeholder = tr('帳號/私人 repo 名稱'); F.token.placeholder = tr('GitHub 權杖（Contents 讀寫）');
+        F.repo.setAttribute('aria-label', F.repo.placeholder); F.token.setAttribute('aria-label', F.token.placeholder);
+        s.append(F.repo, F.token);
+        if (F.msg) s.append(uiSmall(F.msg, true));
+        const row = uiDiv('ccm-ui-row'), a = document.createElement('a'); a.className = 'ccm-ui-link'; a.textContent = tr('產生權杖'); a.target = '_blank'; a.rel = 'noopener noreferrer';
+        a.href = 'https://github.com/settings/personal-access-tokens/new?name=Claude+Chat+Tools+sync&expires_in=none&contents=write';
+        row.append(a, uiBtn(F.busy ? tr('連線中') : tr('連線'), 'ccm-sync-go', async () => {
+            if (F.busy) return;
+            const repo = parseRepo(F.repo.value), token = F.token.value.trim();
+            if (!repo || !token) { F.msg = tr('請填 repo 與權杖'); renderPanel(); return; }
+            F.busy = true; F.msg = ''; renderPanel();
+            const code = await syncConnect(repo, token);
+            F.busy = false; if (code) F.msg = syncText(code); else syncForm = null;
+            renderPanel();
+        }));
+        s.append(row); return s;
+    }
     PAGE.__ccmOpts = opts; // 測試用
     const effOnStop = o => (o.thr >= 0.85 ? 'draft' : o.onStop); // 85% 時剩下的空間來不及歸檔
     const textOf = m => (m.content || []).filter(b => b.type === 'text').map(b => b.text || '').join('\n');
@@ -1363,6 +1609,8 @@
 .ccm-panel .ccm-seg>.ccm-seg-ph:hover{color:var(--ccm-dim)}
 /* v0.15.2：文字靠左、控制項靠右（開關、按鈕、分段選項都一樣）——設定清單的慣例，讀的人左邊看說明、右邊找操作 */
 .ccm-panel .ccm-ui-ctl{display:flex;justify-content:flex-end}
+.ccm-panel .ccm-sync-btns{gap:var(--ccm-s2)}
+.ccm-panel .ccm-ui-input{display:block;box-sizing:border-box;width:100%;height:var(--ccm-h);margin-top:var(--ccm-s2);padding:0 var(--ccm-s2);border:1px solid var(--ccm-line);border-radius:var(--ccm-r);background:var(--ccm-base);color:inherit;font:inherit;font-size:var(--ccm-fs-sm)}
 @media (prefers-reduced-motion:reduce){.ccm-ui,.ccm-ui *{transition:none!important}}
 `;
     function ensureUiCss() {
@@ -1383,6 +1631,8 @@
     function renderPanel() {
         if (!panel) return;
         if (!el || !el.isConnected || el.style.display === 'none') { closePanel(); return; }
+        // 要在最前面記：下面組同步那一段時，輸入框就會從面板搬走、失去焦點
+        const act0 = document.activeElement, keep = act0 && act0.classList.contains('ccm-ui-input') && panel.contains(act0) ? [act0, act0.selectionStart, act0.selectionEnd] : null;
         const L = state.last, d = isDark();
         const r = el.getBoundingClientRect();
         const old = isOldTitle();
@@ -1436,6 +1686,7 @@
         parts.push(pauseSection());
         parts.push(...autoSections());
         panel.replaceChildren(...parts);
+        if (keep && keep[0].isConnected) { keep[0].focus({ preventScroll: true }); keep[0].setSelectionRange(keep[1], keep[2]); } // 重畫會讓輸入框失去焦點
     }
     // ── 6b. 面板的「自動續做」「自動交接」「自動允許授權」三段（mockup 1–3、6–7 區）──
     // 分段選項：選中 65×28、間距 16、框圓角 12、選中圓角 9
@@ -1556,6 +1807,7 @@
         s5.append(uiDiv('', '語言 Language'), uiSmall(tr('介面與腳本送出的文字用哪一種；Claude 寫的格式兩種都認得')));
         const lg = uiDiv('ccm-ui-gap ccm-ui-ctl'); lg.append(seg([['auto', tr('自動')], ['zh', '中文'], ['en', 'English']], o.lang, setLang, null, 4)); s5.append(lg);
         out.push(s5);
+        if (hasGM) out.push(syncSection());
         return out;
     }
     // 面板開著時，輸入框打字／清空要即時反映到〔校正〕的停用狀態
@@ -3759,6 +4011,8 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
         }
         async function done(box, pick, cm, M) {
             box.dataset.cctDone = '1';
+            // v0.19.0：按之前先抓一次設定，別的瀏覽器剛按了暫停就不按；記號拿掉，恢復後才會接著按
+            if (M.syncFresh) { await M.syncFresh(); if (!pick.isConnected) return; if (M.gate()) { delete box.dataset.cctDone; return; } }
             let up = box, what = '';
             // 往上找到第一段「不是按鈕」的文字（授權卡的說明，例如要讀哪個網站）
             for (let i = 0; up && i < 6 && !what; i++, up = up.parentElement) {
