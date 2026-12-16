@@ -16,7 +16,7 @@ A Tampermonkey userscript for claude.ai. It shows how full the context is, conti
 
 \* These need [an agreement with your Claude](#agree-on-the-formats-with-your-claude) first.
 
-The interface is in English or Traditional Chinese. It follows claude.ai and your browser, or choose one under "語言 Language" at the bottom of the panel.
+The interface is in English or Traditional Chinese. It follows claude.ai and your browser, or choose one under "語言 Language" in the panel.
 
 ## Install
 
@@ -55,3 +55,4 @@ Use the rules file in the language of your interface. Formats written by Claude 
 - **Where the number comes from.** The usage the server reports. If that cannot be read, the last /context plus an estimate of everything since.
 - **When the script stays out.** It does nothing on its own in chats whose title starts with `(old)`, or whose last message is more than 14 days old. With the same chat open in two tabs, only one of them acts.
 - **Force.** If Claude cannot write the handoff, copy your own opening message and press Force in the panel.
+- **Settings sync.** Enter a private GitHub repo and a token at the bottom of the panel (the token only needs read and write access to Contents in that repo). The stop threshold, when stopping, auto handoff, language and pause then stay the same in your other browsers. Set it up once in each browser. Without it, the script never connects to GitHub. Auto-allow is not synced, and the token stays in that browser.

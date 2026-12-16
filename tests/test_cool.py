@@ -65,7 +65,7 @@ with sync_playwright() as p:
     pg.evaluate("window.__cfcTest(90)"); pg.wait_for_timeout(800)
     chk('翻頁鐘開得起來',pg.evaluate("!!document.getElementById('cfc-overlay')"))
     pg.evaluate("window.__cfcClose()")
-    chk('主題存 localStorage（沒有 GM_）','GM_getValue' not in SRC and 'ccm:cfc:theme' in SRC)
+    chk('主題存 localStorage（沒有 GM_）',not __import__('re').search(r'GM_[gs]etValue\([^)]*theme',SRC) and 'ccm:cfc:theme' in SRC)
     pg.click('#ccm-badge');pg.wait_for_timeout(300)
     chk('面板有額度冷卻一段',pg.evaluate("!!document.querySelector('.ccm-panel .ccm-sec-cool [role=switch]')&&document.querySelector('.ccm-sec-cool [role=switch]').getAttribute('aria-checked')==='true'"))
     pg.click('.ccm-cool-open');pg.wait_for_timeout(1500)
