@@ -1,8 +1,12 @@
 // ==UserScript==
 // @name         Claude 對話工具
+// @name:en      Claude Chat Tools
+// @name:zh-TW   Claude 對話工具
 // @namespace    https://github.com/bgtsai/claude-chat-tools
-// @version      0.16.0
-// @description  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）。合併自 claude-context-meter、claude-context-usage-grid、claude-chat-handover、cooldown-flipclock
+// @version      0.17.0
+// @description  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）
+// @description:en  Tools for claude.ai: context usage in the header, a grid view of /context, automatic handoff to a new chat, and a countdown until your usage limit resets
+// @description:zh-TW  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）
 // @author       bgtsai
 // @match        https://claude.ai/*
 // @grant        GM_registerMenuCommand
@@ -20,26 +24,269 @@
 (function () {
     'use strict';
 
-    // ── 除錯版讓位（claude-knowledge-base/_scripts/tm_debug_shell）──
-    // 作者自己的瀏覽器裝了同一支腳本的除錯版，而且正在除錯時，這一份不執行。其他人沒有除錯版，這段沒有作用。
+    // -- Step aside for the debug shell --
+    // Only matters in the author's own browser, while the debug version of this script is running. Does nothing for everyone else.
     if ((() => {
-        if (typeof __runDebugPayload === 'function') return false; // 現在就是由除錯版執行的
+        if (typeof __runDebugPayload === 'function') return false; // this copy is being run by the debug shell
         const name = 'Claude 對話工具';
         const key = `__debug_shell__:${name}`;
         const debugShellAnswers = () => !document.dispatchEvent(new CustomEvent('debug-shell-ask', { detail: name, cancelable: true }));
         if (debugShellAnswers()) return true;
-        let expected = false; // 除錯版可能比較晚執行，它留的記號代表「等一下會來」
-        try { expected = localStorage.getItem(key) === '1'; } catch { /* 網站不給用 localStorage */ }
+        let expected = false; // the shell may run later than this script; its marker means "I am coming"
+        try { expected = localStorage.getItem(key) === '1'; } catch { /* the site blocks localStorage */ }
         if (!expected) {
             document.addEventListener('debug-shell-here', (e) => { if (e.detail === name) e.preventDefault(); });
             return false;
         }
-        setTimeout(() => { if (!debugShellAnswers()) { localStorage.removeItem(key); location.reload(); } }, 1000); // 沒來就恢復正式版
+        setTimeout(() => { if (!debugShellAnswers()) { localStorage.removeItem(key); location.reload(); } }, 1000); // it never came: go back to normal
         return true;
     })()) return;
 
-    const TOOLS_VERSION = '0.16.0';
+    const TOOLS_VERSION = '0.17.0';
     const TOOLS = {}; // 模組之間的介面：handover.run（交接模組）、meter（用量模組的 state 與設定）
+    // ════════ 介面語言（v0.17.0）════════
+    // 程式裡照常寫中文，用 tr('中文') 包起來；EN 是唯一的英文對照表，{n} 這類是要填的值。少了翻譯就顯示中文，tests/test_i18n.js 會擋下來。
+    // 判斷：面板選的優先；「自動」時，claude.ai 頁面或瀏覽器其中一個是中文就用中文。
+    // 兩個都看，是因為網站的 <html lang> 不一定跟著介面語言改。
+    TOOLS.lang = () => {
+        let set = 'auto';
+        try { set = (JSON.parse(localStorage.getItem('ccm:opt') || '{}') || {}).lang || 'auto'; } catch (e) { /* 讀不到就當作自動 */ }
+        if (set === 'zh' || set === 'en') return set;
+        const zh = x => /^zh\b/i.test(x || '');
+        return zh((document.documentElement || {}).lang) || zh(navigator.language) ? 'zh' : 'en';
+    };
+    const EN = {
+        // 用變數傳進 tr() 的（來源、等待對象）
+        '此串校正': 'this chat',
+        '壓縮後兩次校正的差': 'two measurements after compaction',
+        '壓縮前的校正': 'before compaction',
+        '其他對話串的校正': 'another chat',
+        '預設值': 'default values',
+        '伺服器實際用量（每輪讀）': 'server, read every turn',
+        '此對話串的 /context': '/context in this chat',
+        '元素': 'element',
+        // 其餘依出現順序
+        '請歸檔、準備交接內容，完成後用〔交接就緒〕格式附上開場白。': 'Save your work and prepare the handoff, then reply with the opening message in the [Handoff ready] format.',
+        '交接請求': 'Handoff request',
+        '[ClaudeChatTools] 移除選單失敗': '[ClaudeChatTools] Could not remove the menu item',
+        '恢復自動觸發（目前暫停中）': 'Resume automation (paused now)',
+        '暫停自動觸發': 'Pause automation',
+        '[ClaudeChatTools] 註冊選單失敗': '[ClaudeChatTools] Could not add the menu item',
+        '對話樹 HTTP ': 'Conversation data: HTTP ',
+        '自動 /context': 'Automatic /context',
+        '自動校正': 'automatic',
+        '送出前就擋住': 'blocked before sending',
+        '：填入失敗': ': could not fill in the text',
+        '：找不到送出鈕': ': send button not found',
+        '送出後沒清空': 'input box not cleared',
+        '：送出後輸入框沒清空': ': input box not cleared after sending',
+        '[ClaudeChatTools] 額度用完，記成待補送：': '[ClaudeChatTools] Usage limit reached, will send later:',
+        '對話已經往下走，不補送：': 'The chat has moved on, not sent: ',
+        '（補送）': ' (resend)',
+        '額度重置後補送': 'send after reset',
+        '已補送：': 'Sent after reset: ',
+        '補送失敗：': 'Could not send: ',
+        '重置後送出：找不到送出鈕': 'Sending after reset: send button not found',
+        '重置後送出：輸入框沒清空': 'Sending after reset: input box not cleared',
+        '額度重置後送出輸入框的字：': 'Sent your text after the reset: ',
+        '額度已重置，繼續。': 'Usage limit has reset, continue.',
+        '重置後繼續': 'Continue after reset',
+        '額度重置後已送「繼續」': 'Sent "continue" after the reset',
+        '讀不到剪貼簿：': 'Cannot read the clipboard: ',
+        '剪貼簿是空的：先複製開場白再按': 'The clipboard is empty: copy the opening message first',
+        '交接模組沒有載入': 'The handoff module is not loaded',
+        '記好草稿與進度，然後停下來等我。': 'Write down your notes and progress, then stop and wait for me.',
+        '先歸檔，然後停下來等我。': 'Save your work to files, then stop and wait for me.',
+        '先歸檔，再準備交接內容，然後停下來等我。': 'Save your work to files, prepare the handoff, then stop and wait for me.',
+        '現在 {a}%，加上下一批約 {b}%，超過門檻 {c}%。': 'now {a}%, about {b}% after the next batch, over the {c}% threshold.',
+        '已經連續自動續做 {n} 次，可能在空轉。': 'already continued {n} times in a row, possibly going in circles.',
+        '停：': 'Stop: ',
+        '繼續（第 {n} 次）。': 'Continue (no. {n}).',
+        '自動續做': 'Auto-continue',
+        '手動校正': 'manual',
+        '已校正用量（{why}）。': 'Usage measured ({why}).',
+        '校正失敗，用估算（{why}）。': 'Measuring failed, using an estimate ({why}).',
+        '校正補送': 'Measurement follow-up',
+        'Claude 要求': 'requested by Claude',
+        '已校正用量。': 'Usage measured.',
+        '（校正失敗，用估算）': '(Measuring failed, using an estimate.)',
+        '續做校正': 'Measuring before continuing',
+        '原因：用量 {a}% 已到停止門檻 {b}%。還在等使用者回答的問題寫進交接，到新對話串再問。': 'Reason: usage is at {a}%, the stop threshold is {b}%. Put questions still waiting for my answer into the handoff and ask them in the new chat.',
+        '交接就緒：開場白要剛好一個程式碼區塊、{n} 字（讀到 {m} 個、{k} 字），不動作': 'Handoff ready: the opening message must be exactly one code block of {n} characters (found {m} blocks, {k} characters). Nothing done',
+        '已交接': 'Moved',
+        '標題開頭是 (old)：腳本在這串不會自動做任何事': 'The title starts with (old): the script does nothing on its own here',
+        '已到停止門檻，該歸檔交接了': 'Stop threshold reached: time to save and hand off',
+        'Claude 建議換串': 'Claude suggests a new chat',
+        '自動觸發已暫停': 'Automation is paused',
+        '不自動（超過 {n} 天）': 'No automation (older than {n} days)',
+        '・': ' · ',
+        '點一下看詳細資料': 'Click for details',
+        '這串已交接（標題開頭是 (old)），腳本在這裡不會自動做任何事；把 (old) 拿掉就恢復。': 'This chat was handed off (its title starts with (old)), so the script does nothing on its own here. Remove (old) to turn it back on.',
+        '（{n}%）': ' ({n}%)',
+        'Claude 的建議：': 'Claude\'s advice: ',
+        '建議換串': 'start a new chat',
+        '沒有建議': 'none',
+        '換新對話串約 {n} 輪後回本（公式估計）': 'A new chat pays off after about {n} turns (estimate)',
+        '用量來源：': 'Source: ',
+        '（{n} 則訊息前）': ' (messages since then: {n})',
+        '估算參數：固定部分 F {f}・係數 k {k}': 'Estimate: fixed part F {f} · factor k {k}',
+        '（壓縮過，k 用{src}）': ' (compacted, k from {src})',
+        '上次壓縮：壓縮前最後實測 {v}（{t}），到壓縮後第一次實測之間 {n} 次工具呼叫': 'Last compaction: {v} measured before it ({t}), {n} tool calls until the next measurement',
+        '，中間有中斷或久未動作': ', with a pause in between',
+        '還沒有資料': 'No data yet',
+        '校正中…': 'Wait…',
+        '校正': 'Measure',
+        '送 /context 量一次實際用量': 'Sends /context to measure the actual usage',
+        '輸入框有字，先送出或清空': 'The input box has text: send or clear it first',
+        '已讀伺服器實際用量，通常不用校正': 'Read from the server, usually no need to measure',
+        '已暫停': 'Paused',
+        '續做中・已自動 {n} 次': 'Continuing · {n} so far',
+        '運作中': 'On',
+        '自動觸發': 'Automation',
+        '總開關：關掉後續做、交接、自動允許授權、補送、重置後繼續都會停著，打開後接著做；Tampermonkey 選單也能切換': 'Main switch. When off, everything below waits: auto-continue, handoff, auto-allow and sending after a reset. Also in the Tampermonkey menu',
+        '所有自動動作都停著；每個分頁、重新整理後都維持暫停，要你自己打開': 'All automation is stopped, in every tab and after reloading, until you turn it back on',
+        '這串最後一則超過 {n} 天，腳本不自動；送出新訊息後恢復': 'The last message is more than {n} days old, so automation is off here until you send a new one',
+        '停止門檻': 'Stop threshold',
+        '用量到這條線就亮紅燈、請 Claude 歸檔交接（自動交接開著時）；自動續做加上下一批會超過也停。實測約 63% 就會被自動壓縮，要留歸檔交接的空間': 'At this usage the light turns red, Claude is asked to hand off (if Auto handoff is on), and auto-continue stops. Claude compacted the chat at about 63% when measured, so leave room for the handoff',
+        '這台實測過 {a}% 就被壓縮，實際用 {b}%': 'Compacted at {a}% in this browser, so {b}% is used',
+        '停下來時': 'When stopping',
+        '到門檻、連續自動 {n} 次時，請 Claude 做到哪裡再停': 'What Claude should finish at the threshold, or after {n} automatic turns in a row',
+        '只記草稿': 'Notes',
+        '先歸檔': 'Save',
+        '歸檔交接': 'Hand off',
+        '沒有開啟': 'Off',
+        '已自動交接 {n} 次': '{n} so far',
+        '自動交接': 'Auto handoff',
+        '用量到停止門檻、Claude 寫〔建議交接〕或自動續做停下時，自動請它歸檔交接；〔交接就緒〕出來後不管開關都會自動開新串': 'Asks Claude to hand off at the stop threshold, when it writes [Suggest handoff], or when auto-continue stops. [Handoff ready] always opens the new chat, even when this is off',
+        '「停下來時」選「歸檔交接」才能自動交接': 'Choose "Hand off" under "When stopping" to use this',
+        'Claude 寫不了交接時的退路：先自己複製開場白再按，不經過 Claude 直接開新對話串（會先確認）': 'If Claude cannot write the handoff: copy your own opening message, then press this to open the new chat (asks first)',
+        '強制換串': 'Force',
+        '自動允許授權': 'Auto-allow',
+        '本串已代按 {n} 次': '{n} in this chat',
+        '授權卡出現時，自動送卡片上的快捷鍵（有「一律允許此網站」就用它）；要你在對話裡親口同意的授權，腳本處理不了': 'Presses the shortcut on permission cards for you ("Always allow" if offered). It cannot answer when Claude asks for your consent in the chat',
+        '只顯示最近 3 筆': 'Show the latest 3',
+        '顯示全部': 'Show all',
+        '沒有待補送': 'Nothing waiting',
+        '有 1 則沒送出（補送已關）': '1 not sent (off)',
+        '待補送・{t} 後送': 'After {t}',
+        '待補送・等額度恢復': 'Waiting for reset',
+        '重置後補送': 'Send after reset',
+        '額度用完時腳本自動送的訊息（〔自動〕、/context、交接請求）送不出去，等額度重置後再送一次；對話已經往下走就不送。被額度切斷的那一輪，重置後也會自動接著做': 'When the usage limit blocks a message from the script, it is sent once the limit resets, unless the chat has moved on. A turn cut off by the limit also continues after the reset',
+        '沒送出：': 'Not sent: ',
+        '訊息送出後才被擋住、沒有回覆：重置後請自己按重試': 'A message was sent but got no reply because of the limit. Press retry yourself after the reset',
+        '額度重置倒數': 'Countdown to the reset',
+        '開啟倒數': 'Open',
+        '介面與腳本送出的文字用哪一種；Claude 寫的格式兩種都認得': 'For this panel and the messages the script sends. Formats written by Claude are recognized in both languages',
+        '自動': 'Auto',
+        '用量標記：找不到送出鈕（標記已加在輸入框，請手動送出）': 'Usage tag: send button not found (the tag is in the input box, please send it yourself)',
+        '[ClaudeChatTools] 掛標籤失敗': '[ClaudeChatTools] Could not add the usage button',
+        '[ClaudeChatTools] 用量模組已載入': '[ClaudeChatTools] Usage module loaded',
+        '與上一次相比 Messages 大幅減少，中間可能發生過壓縮': 'Messages dropped sharply since the last time, the chat was probably compacted',
+        '未計入總量：': 'Not counted in the total: ',
+        '、': ', ',
+        '隱藏用量詳細資料': 'Hide usage details',
+        '顯示用量詳細資料': 'Show usage details',
+        '隱藏原始資料': 'Hide raw output',
+        '顯示原始資料': 'Show raw output',
+        '等不到{what}（{n} 秒）': 'Timed out waiting for: {what} ({n} s)',
+        '找不到標題按鈕': 'Title button not found',
+        '改名輸入框': 'rename box',
+        '找不到標題旁的 ⌄ 按鈕': 'Menu button next to the title not found',
+        '選單的「重新命名」': '"Rename" in the menu',
+        '標題變成新名稱': 'the title to change',
+        '標題變成「{name}」': 'the title to become "{name}"',
+        '輸入框': 'input box',
+        '輸入框原本有內容，先存起來再清空：': 'The input box had text, saved before clearing:',
+        '清不掉輸入框原本的內容': 'Could not clear the input box',
+        '模擬貼上失敗，改用 insertText：': 'Pasting failed, using insertText:',
+        '交接文字填不進輸入框': 'Could not put the opening message into the input box',
+        '送出按鈕': 'send button',
+        '找不到送出按鈕，改按 Enter': 'Send button not found, pressing Enter',
+        '等自動標題超過 90 秒': 'No automatic title after 90 seconds',
+        '關閉': 'Close',
+        '交接對話串': 'Hand off to a new chat',
+        '無法執行': 'Cannot run',
+        '舊對話串改名': 'Rename the old chat',
+        '{name}（已是這個名稱，不改）': '{name} (already named so)',
+        '新對話串（建立在「{p}」）': 'New chat (in "{p}")',
+        '接下來': 'Next',
+        '先請 Claude 歸檔、準備交接內容；它寫好開場白後，自動開新對話串並送出': 'Claude is asked to save its work and write the opening message. Then the new chat opens and the message is sent automatically',
+        '交接文字（共 {n} 行）': 'Opening message ({n} lines)',
+        '取消': 'Cancel',
+        '確認': 'OK',
+        '讀到的開場白是空的': 'The opening message is empty',
+        '已經請 Claude 準備交接了，等它寫好〔交接就緒〕': 'Claude was already asked to prepare the handoff. Wait for its [Handoff ready]',
+        '讀不到目前對話串的名稱': 'Cannot read the title of this chat',
+        '這個對話串不在 Project 裡（標題列沒有 Project 連結）': 'This chat is not in a Project (no Project link in the header)',
+        '自動交接沒有執行': 'Automatic handoff did not run',
+        '沒有送出交接請求': 'The handoff request was not sent',
+        '輸入框有字或找不到送出鈕': 'The input box has text, or the send button was not found',
+        '已請 Claude 歸檔並準備交接': 'Asked Claude to prepare the handoff',
+        '寫好開場白後會自動開新對話串': 'The new chat opens when the opening message is ready',
+        '輸入框原本有內容（{n} 字），已先清掉再貼上': 'The input box had text ({n} characters), cleared before pasting',
+        '複製原本的輸入內容': 'Copy the original text',
+        '已複製': 'Copied',
+        '複製失敗': 'Copy failed',
+        '1/4 舊對話串改名': '1/4 Renaming the old chat',
+        '舊對話串改名完成：': 'Old chat renamed:',
+        '2/4 前往 Project': '2/4 Opening the Project',
+        'Project 頁面': 'Project page',
+        '3/4 貼上交接文字並送出': '3/4 Sending the opening message',
+        '新對話建立': 'new chat',
+        '新對話：': 'New chat:',
+        '4/4 新對話串改名': '4/4 Renaming the new chat',
+        '新對話的標題': 'title of the new chat',
+        '等 Claude 自動取好標題…（{n} 秒）': 'Waiting for the automatic title… ({n} s)',
+        '名稱被蓋掉，再改一次：': 'The name was overwritten, renaming again:',
+        '交接完成': 'Handoff done',
+        '舊：{name}': 'Old: {name}',
+        '新：{name}': 'New: {name}',
+        '失敗於': 'Failed at',
+        '還原舊名稱': 'Restore the old name',
+        '卡在「{step}」': 'Stuck at "{step}"',
+        '舊對話串已改成「{name}」': 'The old chat is now named "{name}"',
+        '舊對話串沒有被改動': 'The old chat was not changed',
+        '標題': 'title',
+        '已還原舊名稱': 'Old name restored',
+        '還原失敗': 'Could not restore the name',
+        '請手動改回「{name}」': 'Please rename it back to "{name}" yourself',
+        '交接': 'Hand off',
+        '請 Claude 歸檔並寫交接，寫好後自動開同一個 Project 的新對話串': 'Asks Claude to save its work and write the handoff, then opens a new chat in the same Project',
+        '已請 Claude 準備交接，寫好〔交接就緒〕後會自動開新對話串': 'Claude is preparing the handoff. The new chat opens after its [Handoff ready]',
+        '用 Claude 寫好的開場白開同一個 Project 的新對話串': 'Opens a new chat in the same Project with the opening message Claude wrote',
+        '正在開新對話串': 'Opening the new chat',
+        '掛按鈕失敗': 'Could not add the button',
+        '交接中…': 'Moving…',
+        '可交接': 'Ready',
+        '準備中…': 'Waiting…',
+        '建議交接': 'Suggested',
+        '已載入': 'loaded',
+        '開啟額度冷卻倒數畫面': 'Open the usage limit countdown',
+        '距離本輪額度重置時間還剩餘': 'Time until your usage limit resets',
+        '額度已用盡，等待恢復中': 'Usage limit reached, waiting for the reset',
+        '額度重計時間 ': 'Resets ',
+        '切換深色／淺色主題': 'Switch between dark and light',
+        '天': 'Days',
+        '時': 'Hours',
+        '分': 'Minutes',
+        '秒': 'Seconds',
+        '[Claude額度冷卻翻頁鐘] 量測冒號字型失敗，改用保底預設值:': '[ClaudeChatTools] Could not measure the colon, using defaults:',
+        '[Claude額度冷卻翻頁鐘] 查詢用量失敗:': '[ClaudeChatTools] Could not read the usage:',
+        '[Claude額度冷卻翻頁鐘] 偵測到額度用完，但取不到 resets_at，未顯示倒數畫面': '[ClaudeChatTools] Usage limit reached, but no reset time found, so no countdown',
+        '查不到用量資料：還沒抓到組織編號，等對話載入完再按一次': 'No usage data yet: wait until the chat has loaded and try again',
+        '查得到用量資料，但沒有重置時間': 'The usage data has no reset time',
+        '[ClaudeChatTools] 額度冷卻翻頁鐘已載入（測試：__cfcTest(秒數)）': '[ClaudeChatTools] Countdown loaded (test: __cfcTest(seconds))',
+        '[ClaudeChatTools] 自動允許失敗': '[ClaudeChatTools] Auto-allow failed',
+        '快捷鍵': 'shortcut',
+        '（{how}）：': ' ({how}): ',
+        '代按失敗': 'failed',
+        '[ClaudeChatTools] 自動允許：': '[ClaudeChatTools] Auto-allow:',
+        '代按失敗（卡片沒有消失）': 'failed (the card is still there)',
+    };
+    const tr = (zh, v) => {
+        const s = TOOLS.lang() === 'en' && EN[zh] != null ? EN[zh] : zh;
+        return v ? s.replace(/\{(\w+)\}/g, (_, k) => v[k]) : s;
+    };
     // v0.10.3：頁首（標題、⋯、Project 連結）集中在這裡找，兩個模組共用。
     // 2026-12-08 claude.ai 改版：沒有 [data-testid="session-title-split"] 了，頁首在 main 裡（外框有時是 toolbar「頁面工具」、有時是 banner）：
     // Project 連結 → 標題按鈕（aria-label「<名稱>，重新命名工作階段」）→「<名稱> 的更多選項」按鈕 → 其他按鈕。訊息底下的「訊息操作」也是 toolbar，要排除 article 裡的。
@@ -64,12 +311,12 @@
         return { bar, title, more, project: bar.querySelector('a[href^="/project/"]') };
     };
     // v0.9.0：為了 Tampermonkey 選單（暫停自動觸發）宣告了 @grant，腳本會跑在沙盒：沙盒的 window 不是頁面的 window。
-    // 要包頁面自己的 fetch／XHR、要讓 Claude in Chrome 讀到的除錯物件，一律掛在 PAGE；寫成 window.fetch 只會改到沙盒副本、靜默失效（01 第⑤條）。
+    // 要包頁面自己的 fetch／XHR、要讓 Claude in Chrome 讀到的除錯物件，一律掛在 PAGE；寫成 window.fetch 只會改到沙盒副本、靜默失效。
     // DOM、localStorage、事件跟頁面是同一份，不受沙盒影響。測試環境直接注入、沒有 unsafeWindow 時就是 window。
     const PAGE = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
     const whenReady = fn => { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fn, { once: true }); else fn(); };
 
-    // ════════ 模組一：上下文用量（原 claude-context-meter v0.4.0）════════
+    // ════════ 模組一：上下文用量════════
     (function () {
 
     // 包的是頁面自己的 fetch：一定要掛在 PAGE（unsafeWindow），寫 window.fetch 會改到沙盒副本、靜默失效（v0.8.0 以前整支 @grant none）。
@@ -84,7 +331,7 @@
         RULES_R: 42000,               // R：新對話串要讀的規則
         HANDOFF_H: 5000,              // H：交接內容
         WORK_W: 40000,                // W：新對話串要重讀的工作資料
-        K_READ: 0.1, K_WRITE: 1.25,   // 快取讀取／寫入相對正常價的比例（01 第⑫條）
+        K_READ: 0.1, K_WRITE: 1.25,   // 快取讀取／寫入相對正常價的比例
         // v0.16.0：實際壓縮點約 64 萬（2026-12-16 伺服器用量 63.3 萬的下一輪就壓縮；可能是 80 萬的 80%），不是先前推論的 78 萬
         WARN_PCT: 0.45,               // 開始提醒的用量（黃）
         HIGH_PCT: 0.50,               // 停止門檻的預設（紅）：64 萬 − 歸檔交接約 10 萬 − 緩衝 4 萬
@@ -126,7 +373,7 @@
     const CTX_HEAD = '## Context' + ' Usage'; // 拆開寫：避免本檔被別的工具用文字搜尋時誤判
     const SEL = {
         input: '[data-testid="chat-input"]', send: 'button[data-testid="chat-input-send"], [data-cds-part="send-slot"] button', // 第二個是備援（同交接模組）
-        titleSplit: '[data-testid="session-title-split"]', // 頁首「標題 ⌄」那一排（跟 claude-chat-handover 同一組選擇器）
+        titleSplit: '[data-testid="session-title-split"]', // 頁首「標題 ⌄」那一排（跟交接模組同一組選擇器）
         moreBtn: 'button[aria-haspopup="menu"]',          // 標題旁的 ⌄
         title: '[data-testid="session-title-split"] h2 button', // 標題（同交接模組 SEL.title）
     };
@@ -142,7 +389,7 @@
         // over＝用量到停止門檻（v0.16.0），note 是接在後面的原因
         requestHandoff: async (kind, note) => {
             const cid = curCid(); if (!cid) return false;
-            const ok = await fillSend(AUTO_PREFIX + '請歸檔、準備交接內容，完成後用〔交接就緒〕格式附上開場白。\n' + (note ? note + '\n' : '') + tagText(), '交接請求', { await: kind || 'manual' });
+            const ok = await fillSend(autoPre() + tr('請歸檔、準備交接內容，完成後用〔交接就緒〕格式附上開場白。') + '\n' + (note ? note + '\n' : '') + tagText(), tr('交接請求'), { await: kind || 'manual' });
             if (ok) save('await:' + cid, kind || 'manual');
             return ok;
         } };
@@ -184,12 +431,13 @@
     TOOLS.meter.gate = gate; TOOLS.meter.isOld = isOldTitle; TOOLS.meter.otherHolds = otherHolds; TOOLS.meter.takeLock = takeLock;
 
     // 暫停開關：Tampermonkey 選單（不在對話串頁面也能按）＋面板；狀態存 localStorage，各分頁靠 storage 事件同步
-    let menuId = null;
+    let menuId = null, menuLang = '';
     function updateMenu() {
+        menuLang = TOOLS.lang();
         if (typeof GM_registerMenuCommand !== 'function') return; // 測試環境直接注入、沒有 GM_
-        try { if (menuId != null && typeof GM_unregisterMenuCommand === 'function') GM_unregisterMenuCommand(menuId); } catch (e) { console.log('[ClaudeChatTools] 移除選單失敗', e); }
-        // 切換型的選項要顯示狀態（03 第⑦節）：暫停中就寫「恢復」並註明目前暫停
-        try { menuId = GM_registerMenuCommand(isPaused() ? '恢復自動觸發（目前暫停中）' : '暫停自動觸發', () => setPaused(!isPaused())); } catch (e) { console.log('[ClaudeChatTools] 註冊選單失敗', e); }
+        try { if (menuId != null && typeof GM_unregisterMenuCommand === 'function') GM_unregisterMenuCommand(menuId); } catch (e) { console.log(tr('[ClaudeChatTools] 移除選單失敗'), e); }
+        // 切換型的選項要顯示狀態：暫停中就寫「恢復」並註明目前暫停
+        try { menuId = GM_registerMenuCommand(isPaused() ? tr('恢復自動觸發（目前暫停中）') : tr('暫停自動觸發'), () => setPaused(!isPaused())); } catch (e) { console.log(tr('[ClaudeChatTools] 註冊選單失敗'), e); }
     }
     function setPaused(v) {
         save('paused', !!v);
@@ -202,8 +450,9 @@
     }
     TOOLS.meter.setPaused = setPaused; TOOLS.meter.isPaused = isPaused;
     PAGE.__ccmPause = setPaused; // 測試、除錯用（Claude in Chrome 讀得到）
-    window.addEventListener('storage', e => { if (e.key === LS + 'paused') onPausedChange(); });
+    window.addEventListener('storage', e => { if (e.key === LS + 'paused') onPausedChange(); else if (e.key === LS + 'opt') { updateMenu(); render(); } }); // opt：別的分頁換了語言或設定
     updateMenu();
+    whenReady(() => { if (TOOLS.lang() !== menuLang) updateMenu(); }); // document-start 時還讀不到網頁的語言，載入後再確認一次
 
     // ── 1. 攔 fetch：看到工作階段 GET 就代表一輪剛結束 ──
     const origFetch = PAGE.fetch;
@@ -231,7 +480,7 @@
         timer = setTimeout(() => { timer = null; lastRun = Date.now(); refresh().catch(e => { state.err = 'refresh: ' + e; render(); }); }, wait);
     }
 
-    // v0.10.5：claude.ai 2026-12 改版後，頁面不一定再 GET /v1/code/sessions/cse_…（語音輸入法_V40 串 2026-12-09：
+    // v0.10.5：claude.ai 2026-12 改版後，頁面不一定再 GET /v1/code/sessions/cse_…（2026-12-09 實測：
     // 整串標記停在第一次算的 13.8 萬、/context 實測 42.4 萬；〔續做〕也沒接，因為自動判斷都跟在重算後面）。
     // 改成也看畫面：對話區字數變了、而且連續 WATCH_STABLE 次沒再變（這一輪寫完了）就重算，不靠特定網址。
     // 用 textContent 不用 innerText：不觸發版面計算，長對話每 4 秒讀一次也不卡。
@@ -349,7 +598,7 @@
     /**
      * v0.12.0：伺服器記錄的實際上下文用量（GET /v1/code/sessions/<cse_…> 的 external_metadata.context_usage：used_tokens／max_tokens）。
      * 這是觸發壓縮看的那個數字（截圖、工具輸出、系統注入的檔案都算在內），不佔上下文、約 4 KB。
-     * 2026-12-09 Route Rain_V9 串在使用者 Console 實測：used_tokens 505732 對上 /context 47.6 萬＋一輪。
+     * 2026-12-09 實測：used_tokens 505732 對上 /context 47.6 萬＋一輪。
      * 工作階段 id：頁面自己 GET 的網址（fetch 攔截時存 sid:<cid>）→ 用 tag「bard-conversation:<cid>」查清單（推測，未實測）。
      * 讀不到回 null，照舊用估算＋/context。
      */
@@ -391,7 +640,7 @@
         if (!cm || !state.orgId) return;
         const cid = cm[1];
         const r = await origFetch('/api/organizations/' + state.orgId + '/chat_conversations/' + cid + '?tree=true&rendering_mode=messages&render_all_tools=true', { credentials: 'include' });
-        if (!r.ok) { state.err = '對話樹 HTTP ' + r.status; render(); return; }
+        if (!r.ok) { state.err = tr('對話樹 HTTP ') + r.status; render(); return; }
         const trunk = trunkOf(await r.json());
         state.leaf = trunk.length ? trunk[trunk.length - 1].uuid : ''; // 額度重置後補送前，比對對話有沒有往下走
         const per = trunk.map(msgTokens);
@@ -442,7 +691,7 @@
         state.last.lastAt = isFinite(lt) ? lt : 0; // 最後一則的時間：超過 STALE_DAYS 天不自動（沒有時間欄位就當作新的）
         state.last.over = pct >= opts().thr;   // v0.16.0：到停止門檻 → 交接鈕「建議交接」
         state.last.lastSender = lm ? lm.sender : ''; state.last.lastStop = lm && lm.stop_reason || ''; // 重置後要不要接著做（maybeResume）
-        state.last.continuing = !!ci || (trunk.length && trunk[trunk.length - 1].sender === 'human' && textOf(trunk[trunk.length - 1]).trim().startsWith(AUTO_PREFIX + '繼續'));
+        state.last.continuing = !!ci || (trunk.length && trunk[trunk.length - 1].sender === 'human' && isAutoCont(textOf(trunk[trunk.length - 1])));
         state.err = null;
         warnIfNeeded(cid, pct);
         render();
@@ -455,7 +704,7 @@
         if (g === 'notitle') { setTimeout(scheduleRefresh, 1000); return; }
         if (g) {
             // 暫停中、超過 14 天：〔交接就緒〕不自動開新串，但交接鈕照樣亮「可以交接了」，使用者要換可以自己按（v0.10.1）
-            const last = trunk[trunk.length - 1], t = last && last.sender === 'assistant' ? textOf(last) : '', rm = t.match(READY_RE);
+            const last = trunk[trunk.length - 1], t = last && last.sender === 'assistant' ? textOf(last) : '', rm = readyIn(t);
             if (rm) { const pr = parseReady(t, rm); if (pr.text && state.handoffText !== pr.text) { state.handoffText = pr.text; render(); } }
             return;
         }
@@ -488,7 +737,7 @@
     function gapBetween(trunk, a, b) {
         for (let i = Math.max(1, a + 1); i < Math.min(b, trunk.length); i++) {
             const m = trunk[i];
-            if (m.sender === 'human' && textOf(m).trim().startsWith(AUTO_PREFIX + '額度已重置')) return true;
+            if (m.sender === 'human' && isAutoReset(textOf(m))) return true;
             const t = Date.parse(m.created_at || ''), t0 = Date.parse(trunk[i - 1].created_at || '');
             if (isFinite(t) && isFinite(t0) && t - t0 >= CFG.GAP_RECHECK_MS) return true;
         }
@@ -519,13 +768,13 @@
         if (!ed || ed.innerText.trim()) return; // 使用者有沒送出的字就不動，下一輪再說
         const idx = calib ? calib.idx : -1;
         // v0.3.1：一般自動校正也要補送（使用者回報 2026-11-13：只送 /context、沒把結果交給 Claude）
-        if (await sendContext('自動 /context')) { save('autoctx:' + cid, lastU); state.pendManual = { cid, idx, t: Date.now(), why: '自動校正' }; }
+        if (await sendContext(tr('自動 /context'))) { save('autoctx:' + cid, lastU); state.pendManual = { cid, idx, t: Date.now(), why: tr('自動校正') }; }
     }
     // 把一段文字填進輸入框並送出（/context、〔自動〕訊息共用）；輸入框有字時不送。成功回 true
     // v0.7.0：額度用完時不送、記成「待補送」（每串只留最後一則），額度重置後由 retryPending 補送；extra＝補送成功後要補做的事
     async function fillSend(text, who, extra, retry) {
         const C = TOOLS.cooldown, cid = curCid();
-        if (C && cid && !retry && C.blocked()) { queuePend(cid, text, who, extra, '送出前就擋住'); return false; }
+        if (C && cid && !retry && C.blocked()) { queuePend(cid, text, who, extra, tr('送出前就擋住')); return false; }
         const ed = document.querySelector(SEL.input);
         if (!ed || ed.innerText.trim() || state.autoPending) return false;
         state.autoPending = true; render();
@@ -537,15 +786,15 @@
             await sleep(300);
             if (norm(ed.innerText) !== norm(text)) { clearEd(ed); document.execCommand('insertText', false, text); }
             await sleep(300);
-            if (norm(ed.innerText) !== norm(text)) { state.err = who + '：填入失敗'; return false; }
+            if (norm(ed.innerText) !== norm(text)) { state.err = who + tr('：填入失敗'); return false; }
             const btn = document.querySelector(SEL.send);
-            if (!btn) { state.err = who + '：找不到送出鈕'; return false; }
+            if (!btn) { state.err = who + tr('：找不到送出鈕'); return false; }
             passSend = true; try { btn.click(); } finally { passSend = false; }
             await sleep(1500);
             if (ed.innerText.trim()) {
                 // 送不出去：額度用完時 claude.ai 會把字留在輸入框（推測，待實機確認）→ 清掉、記成待補送
-                if (C && cid && (C.blocked() || (await C.canSend()) === false)) { clearEd(ed); queuePend(cid, text, who, extra, '送出後沒清空'); C.markBlocked(); return false; }
-                state.err = who + '：送出後輸入框沒清空'; return false;
+                if (C && cid && (C.blocked() || (await C.canSend()) === false)) { clearEd(ed); queuePend(cid, text, who, extra, tr('送出後沒清空')); C.markBlocked(); return false; }
+                state.err = who + tr('：送出後輸入框沒清空'); return false;
             }
             if (C && cid) setTimeout(() => { if (C.blocked()) { state.blockedNote = { cid, t: Date.now(), who }; render(); } }, 1500); // 送出了但接著被擋：不補送（會重複），面板提示；不等，免得拖慢後面的流程
             return true;
@@ -556,7 +805,7 @@
     // 補送前一定確認：額度真的回來了、對話還停在記下來那一則（中間沒有人送過東西）、輸入框是空的。只補一次，再被擋就重新排。
     function queuePend(cid, text, who, extra, why) {
         save('pend:' + cid, { text, who, extra: extra || null, after: state.leaf || '', t: Date.now(), why, next: 0 });
-        console.log('[ClaudeChatTools] 額度用完，記成待補送：', who, why);
+        console.log(tr('[ClaudeChatTools] 額度用完，記成待補送：'), who, why);
         render();
     }
     async function retryPending(force) {
@@ -576,19 +825,19 @@
             await refresh();
             if (pd.after && state.leaf && state.leaf !== pd.after) {
                 localStorage.removeItem(LS + 'pend:' + cid);
-                state.resendLog = { t: now, msg: '對話已經往下走，不補送：' + pd.text.split('\n')[0] }; render(); return;
+                state.resendLog = { t: now, msg: tr('對話已經往下走，不補送：') + pd.text.split('\n')[0] }; render(); return;
             }
             const ed = document.querySelector(SEL.input);
             if (!ed || ed.innerText.trim()) { pd.next = now + 30000; save('pend:' + cid, pd); return; } // 使用者在打字：等一下再看
-            const sent = await fillSend(pd.text, pd.who + '（補送）', pd.extra, true);
+            const sent = await fillSend(pd.text, pd.who + tr('（補送）'), pd.extra, true);
             const cur = load('pend:' + cid, null);
             if (sent) { if (cur && cur.t === pd.t) localStorage.removeItem(LS + 'pend:' + cid); }
             else if (cur && cur.t === pd.t) { cur.next = Date.now() + 30000; save('pend:' + cid, cur); } // 別的自動送出正在進行等原因沒送成：留著，等一下再試（送出時又被擋會由 fillSend 重記一筆）
             if (sent) {
                 if (pd.extra && pd.extra.await) save('await:' + cid, pd.extra.await);
-                if (pd.text === '/context') state.pendManual = { cid, idx: state.last && state.last.calib ? state.last.calib.idx : -1, t: Date.now(), why: '額度重置後補送' };
+                if (pd.text === '/context') state.pendManual = { cid, idx: state.last && state.last.calib ? state.last.calib.idx : -1, t: Date.now(), why: tr('額度重置後補送') };
             }
-            state.resendLog = { t: now, msg: (sent ? '已補送：' : '補送失敗：') + pd.text.split('\n')[0] };
+            state.resendLog = { t: now, msg: (sent ? tr('已補送：') : tr('補送失敗：')) + pd.text.split('\n')[0] };
             render();
         } finally { state.retrying = false; }
     }
@@ -628,14 +877,14 @@
             if (!(await takeLock(cid)) || curCid() !== cid) return;
             if (typed) {
                 // 照使用者自己按送出那樣：點送出鈕，經過用量標記的攔截（加標記後再送）
-                const btn = document.querySelector(SEL.send); if (!btn) { state.err = '重置後送出：找不到送出鈕'; render(); return; }
+                const btn = document.querySelector(SEL.send); if (!btn) { state.err = tr('重置後送出：找不到送出鈕'); render(); return; }
                 btn.click();
                 await sleep(1500);
-                if (ed.innerText.trim()) { state.err = '重置後送出：輸入框沒清空'; render(); return; }
-                state.resendLog = { t: now, msg: '額度重置後送出輸入框的字：' + typed.split('\n')[0] };
+                if (ed.innerText.trim()) { state.err = tr('重置後送出：輸入框沒清空'); render(); return; }
+                state.resendLog = { t: now, msg: tr('額度重置後送出輸入框的字：') + typed.split('\n')[0] };
             } else {
-                if (!(await fillSend(AUTO_PREFIX + '額度已重置，繼續。\n' + tagText(), '重置後繼續'))) return;
-                state.resendLog = { t: now, msg: '額度重置後已送「繼續」' };
+                if (!(await fillSend(autoPre() + tr('額度已重置，繼續。') + '\n' + tagText(), tr('重置後繼續')))) return;
+                state.resendLog = { t: now, msg: tr('額度重置後已送「繼續」') };
             }
             save('resumed:' + cid, reset); localStorage.removeItem(LS + 'cut:' + cid);
             render();
@@ -650,10 +899,10 @@
     async function forceHandover() {
         let t = '';
         try { t = await navigator.clipboard.readText(); }
-        catch (e) { state.forceMsg = '讀不到剪貼簿：' + (e && e.message || e); renderPanel(); return; }
+        catch (e) { state.forceMsg = tr('讀不到剪貼簿：') + (e && e.message || e); renderPanel(); return; }
         t = (t || '').replace(/\r\n/g, '\n').replace(/\s+$/, '');
-        if (!t) { state.forceMsg = '剪貼簿是空的：先複製開場白再按'; renderPanel(); return; }
-        if (!TOOLS.handover) { state.forceMsg = '交接模組沒有載入'; renderPanel(); return; }
+        if (!t) { state.forceMsg = tr('剪貼簿是空的：先複製開場白再按'); renderPanel(); return; }
+        if (!TOOLS.handover) { state.forceMsg = tr('交接模組沒有載入'); renderPanel(); return; }
         state.forceMsg = ''; closePanel();
         TOOLS.handover.run(t, {}); // 不是 auto：會先跳確認框，顯示開場白前兩行與新舊名稱
     }
@@ -675,7 +924,23 @@
     const SUG_RE = /^〔建議交接〕(.*)$/;
     const MEASURE_RE = /^〔量用量〕/;   // v0.5.0：Claude 要準確用量時寫這行，腳本送 /context 再補送〔自動〕已校正用量（Claude 要求）
     const AUTO_PREFIX = '〔自動〕';
-    const OPT_DEF = { thr: CFG.HIGH_PCT, onStop: 'handoff', autoHandoff: false, autoAllow: false, autoResend: true };
+    // v0.17.0 英文格式。兩種語言永遠都認得，只有腳本送出去的文字跟著介面語言；改這裡要連 rules/ 的兩份一起改（tests/test_i18n.js 會比對）
+    const CONT_RE_EN = /^\[Continue\] Next batch: (.+?); estimate\s*([\d.]+)\s*k; (\d+) batch(?:es)? left/i;
+    const READY_RE_EN = /^\[Handoff ready\] Opening message:\s*(\d+) characters?\s*$/mi;
+    const SUG_RE_EN = /^\[Suggest handoff\]\s*(.*)$/i;
+    const MEASURE_RE_EN = /^\[Measure usage\]/i;
+    const AUTO_PREFIX_EN = '[Auto] ';
+    const autoPre = () => (TOOLS.lang() === 'en' ? AUTO_PREFIX_EN : AUTO_PREFIX);
+    const isAuto = t => { const x = t.trim(); return x.startsWith(AUTO_PREFIX) || x.startsWith(AUTO_PREFIX_EN); };
+    const isAutoCont = t => { const x = t.trim(); return x.startsWith(AUTO_PREFIX + '繼續') || x.startsWith(AUTO_PREFIX_EN + 'Continue'); };
+    const isAutoReset = t => { const x = t.trim(); return x.startsWith(AUTO_PREFIX + '額度已重置') || x.startsWith(AUTO_PREFIX_EN + 'Usage limit has reset'); };
+    const readyIn = t => t.match(READY_RE) || t.match(READY_RE_EN);
+    const measureIn = l => MEASURE_RE.test(l) || MEASURE_RE_EN.test(l);
+    const contIn = l => { // 一行 → { name, est（token）, left }；中文的預估單位是萬，英文是 k
+        const z = l.match(CONT_RE), m = z || l.match(CONT_RE_EN);
+        return m ? { name: m[1], est: parseFloat(m[2]) * (z ? 1e4 : 1e3), left: +m[3] } : null;
+    };
+    const OPT_DEF = { thr: CFG.HIGH_PCT, onStop: 'handoff', autoHandoff: false, autoAllow: false, autoResend: true, lang: 'auto' };
     const THR_OPTS = [0.40, 0.45, 0.50, 0.55];   // v0.16.0：實際約 64 萬就壓縮（見 CFG.WARN_PCT 上面的註解）
     // 實測過的壓縮點推出來的門檻上限（沒有可用紀錄＝null）。只認伺服器實際用量、緊接著壓縮的紀錄；
     // 閒置 30 分鐘以上（gap）可能是離開太久才壓縮、使用者自己打 /compact（manual）跟門檻無關，都不算
@@ -691,6 +956,7 @@
         const cap = thrCap(); o.thrSet = o.thr; o.cap = cap; if (cap && cap.thr < o.thr) o.thr = cap.thr;
         return o;
     };
+    function setLang(v) { setOpt('lang', v); updateMenu(); }
     const setOpt = (k, v) => { const o = load('opt', {}); o[k] = v; save('opt', o); render(); };
     PAGE.__ccmOpts = opts; // 測試用
     const effOnStop = o => (o.thr >= 0.85 ? 'draft' : o.onStop); // 85% 時剩下的空間來不及歸檔
@@ -700,17 +966,17 @@
     function lastUserIdx(trunk) {
         for (let i = trunk.length - 1; i >= 0; i--) {
             const m = trunk[i]; if (m.sender !== 'human') continue;
-            const t = textOf(m).trim(); if (!t.startsWith(AUTO_PREFIX) && !t.startsWith('/')) return i;
+            const t = textOf(m).trim(); if (!isAuto(t) && !t.startsWith('/')) return i;
         }
         return -1;
     }
-    const autoCount = trunk => trunk.slice(lastUserIdx(trunk) + 1).filter(m => m.sender === 'human' && textOf(m).trim().startsWith(AUTO_PREFIX + '繼續')).length;
+    const autoCount = trunk => trunk.slice(lastUserIdx(trunk) + 1).filter(m => m.sender === 'human' && isAutoCont(textOf(m))).length;
     // 最近一則 Claude 回覆（跳過 /context 的輸出：腳本常在回覆後代送 /context，輸出也是 assistant，會把建議蓋掉）的最後一行是〔建議交接〕
     function suggestOf(trunk) {
         for (let i = trunk.length - 1; i >= 0; i--) {
             const m = trunk[i]; if (m.sender !== 'assistant') continue;
             const t = textOf(m); if (!t.trim() || t.startsWith(CTX_HEAD)) continue;
-            const sm = lastLine(t).match(SUG_RE);
+            const l = lastLine(t), sm = l.match(SUG_RE) || l.match(SUG_RE_EN);
             return sm ? { uuid: m.uuid, idx: i, reason: sm[1].trim() } : null;
         }
         return null;
@@ -720,13 +986,13 @@
     function contInfo(trunk) {
         const last = trunk[trunk.length - 1];
         if (!last || last.sender !== 'assistant') return null;
-        const cm = lastLine(textOf(last)).match(CONT_RE);
-        return cm ? { uuid: last.uuid, idx: trunk.length - 1, name: cm[1], est: parseFloat(cm[2]) * 1e4, left: +cm[3] } : null;
+        const c = contIn(lastLine(textOf(last)));
+        return c ? { uuid: last.uuid, idx: trunk.length - 1, ...c } : null;
     }
     const P = x => Math.round(x * 100);
     function stopLine2(kind) {
-        if (kind === 'max') return '記好草稿與進度，然後停下來等我。';
-        return { draft: '記好草稿與進度，然後停下來等我。', archive: '先歸檔，然後停下來等我。', handoff: '先歸檔，再準備交接內容，然後停下來等我。' }[effOnStop(opts())];
+        if (kind === 'max') return tr('記好草稿與進度，然後停下來等我。');
+        return { draft: tr('記好草稿與進度，然後停下來等我。'), archive: tr('先歸檔，然後停下來等我。'), handoff: tr('先歸檔，再準備交接內容，然後停下來等我。') }[effOnStop(opts())];
     }
     async function decide(cid, trunk, info, note) {
         save('cont:' + cid, info.uuid);
@@ -734,11 +1000,12 @@
         const after = L.pct + info.est / L.win;
         let stop = null, kind = '';
         // 建議換串不在這裡判斷：Claude 判斷划算時直接寫〔建議交接〕代替〔續做〕（v0.4.0）
-        if (after >= o.thr) { kind = 'thr'; stop = '現在 ' + P(L.pct) + '%，加上下一批約 ' + P(after) + '%，超過門檻 ' + P(o.thr) + '%。'; }
-        else if (n >= CFG.CONT_MAX) { kind = 'max'; stop = '已經連續自動續做 ' + CFG.CONT_MAX + ' 次，可能在空轉。'; }
+        if (after >= o.thr) { kind = 'thr'; stop = tr('現在 {a}%，加上下一批約 {b}%，超過門檻 {c}%。', { a: P(L.pct), b: P(after), c: P(o.thr) }); }
+        else if (n >= CFG.CONT_MAX) { kind = 'max'; stop = tr('已經連續自動續做 {n} 次，可能在空轉。', { n: CFG.CONT_MAX }); }
         const tail = note ? note : '';
-        const msg = stop ? AUTO_PREFIX + '停：' + stop + tail + '\n' + stopLine2(kind) : AUTO_PREFIX + '繼續（第 ' + (n + 1) + ' 次）。' + tail;
-        const ok = await fillSend(msg + '\n' + tagText(), '自動續做');
+        const gap = tail && TOOLS.lang() === 'en' ? ' ' : ''; // 英文兩句之間要空一格
+        const msg = autoPre() + (stop ? tr('停：') + stop + gap + tail + '\n' + stopLine2(kind) : tr('繼續（第 {n} 次）。', { n: n + 1 }) + gap + tail);
+        const ok = await fillSend(msg + '\n' + tagText(), tr('自動續做'));
         if (ok && stop && kind !== 'max' && autoHandoffOn(o)) save('await:' + cid, 1);
         state.contLog = { t: Date.now(), msg: msg.split('\n')[0], ok };
     }
@@ -753,20 +1020,20 @@
             return true;
         }
         state.pendManual = null;
-        const why = p.why || '手動校正';
-        fillSend(AUTO_PREFIX + (got ? '已校正用量（' + why + '）。' : '校正失敗，用估算（' + why + '）。') + '\n' + tagText(), '校正補送');
+        const why = p.why || tr('手動校正');
+        fillSend(autoPre() + tr(got ? '已校正用量（{why}）。' : '校正失敗，用估算（{why}）。', { why }) + '\n' + tagText(), tr('校正補送'));
         return true;
     }
     // 最後一則 Claude 回覆的最後一行是〔量用量〕：送 /context，輸出出現後由 manualFollow 補送（同手動〔校正〕）；同一則只送一次
     function handleMeasure(cid, trunk) {
         const last = trunk[trunk.length - 1];
-        if (!last || last.sender !== 'assistant' || !MEASURE_RE.test(lastLine(textOf(last)))) return false;
+        if (!last || last.sender !== 'assistant' || !measureIn(lastLine(textOf(last)))) return false;
         if (load('meas:' + cid, '') === last.uuid) return true;
         const ed = document.querySelector(SEL.input);
         if (!ed || ed.innerText.trim()) return true;           // 使用者在打字：不動
         save('meas:' + cid, last.uuid);
         const idx = state.last && state.last.calib ? state.last.calib.idx : -1;
-        sendContext('Claude 要求').then(ok => { if (ok) state.pendManual = { cid, idx, t: Date.now(), why: 'Claude 要求' }; });
+        sendContext(tr('Claude 要求')).then(ok => { if (ok) state.pendManual = { cid, idx, t: Date.now(), why: tr('Claude 要求') }; });
         return true;
     }
     function autoFlow(cid, trunk, calib) {
@@ -774,12 +1041,12 @@
         if (state.pendCont && state.pendCont.cid === cid) {
             const p = state.pendCont;
             const got = calib && calib.idx > p.info.idx;
-            if (got || Date.now() - p.t > CFG.CTX_WAIT_MS) { state.pendCont = null; decide(cid, trunk, p.info, got ? '已校正用量。' : '（校正失敗，用估算）'); }
+            if (got || Date.now() - p.t > CFG.CTX_WAIT_MS) { state.pendCont = null; decide(cid, trunk, p.info, got ? tr('已校正用量。') : tr('（校正失敗，用估算）')); }
             else if (!state.pendTimer) state.pendTimer = setTimeout(() => { state.pendTimer = null; scheduleRefresh(); }, CFG.CTX_WAIT_MS + 500);
             return true;
         }
         const last = trunk[trunk.length - 1];
-        if (last && last.sender === 'assistant') { const t = textOf(last), rm = t.match(READY_RE); if (rm) { handleReady(cid, last, t, rm); return true; } }
+        if (last && last.sender === 'assistant') { const t = textOf(last), rm = readyIn(t); if (rm) { handleReady(cid, last, t, rm); return true; } }
         if (handleSuggest(cid, trunk)) return true;
         if (handleMeasure(cid, trunk)) return true;
         const info = contInfo(trunk);
@@ -795,7 +1062,7 @@
         if ((near || !calib || stale) && !fresh && !L.server && load('autoctx:' + cid, '') !== info.uuid) {   // v0.12.0：有伺服器實際用量就不用先校正
             save('autoctx:' + cid, info.uuid);
             state.pendCont = { cid, t: Date.now(), info };
-            sendContext('續做校正').then(ok => { if (!ok && state.pendCont) { state.pendCont = null; decide(cid, trunk, info, '（校正失敗，用估算）'); } });
+            sendContext(tr('續做校正')).then(ok => { if (!ok && state.pendCont) { state.pendCont = null; decide(cid, trunk, info, tr('（校正失敗，用估算）')); } });
             return true;
         }
         decide(cid, trunk, info, '');
@@ -830,7 +1097,7 @@
         const ed = document.querySelector(SEL.input);
         if (!ed || ed.innerText.trim()) return true;           // 使用者在打字：不動
         save('over:' + cid, 1);
-        TOOLS.meter.requestHandoff('over', '原因：用量 ' + P(L.pct) + '% 已到停止門檻 ' + P(o.thr) + '%。還在等使用者回答的問題寫進交接，到新對話串再問。')
+        TOOLS.meter.requestHandoff('over', tr('原因：用量 {a}% 已到停止門檻 {b}%。還在等使用者回答的問題寫進交接，到新對話串再問。', { a: P(L.pct), b: P(o.thr) }))
             .then(ok => { if (ok) save('ahn', load('ahn', 0) + 1); else save('over:' + cid, 0); });
         return true;
     }
@@ -842,7 +1109,7 @@
         const all = txt.match(/```[^\n]*\n[\s\S]*?\n```/g) || [];
         const bm = txt.slice(txt.indexOf(rm[0]) + rm[0].length).match(/```[^\n]*\n([\s\S]*?)\n```/);
         if (all.length !== 1 || !bm || [...bm[1]].length !== N)
-            return { err: '交接就緒：開場白要剛好一個程式碼區塊、' + N + ' 字（讀到 ' + all.length + ' 個、' + (bm ? [...bm[1]].length : 0) + ' 字），不動作' };
+            return { err: tr('交接就緒：開場白要剛好一個程式碼區塊、{n} 字（讀到 {m} 個、{k} 字），不動作', { n: N, m: all.length, k: bm ? [...bm[1]].length : 0 }) };
         return { text: bm[1] };
     }
     function handleReady(cid, last, txt, rm) {
@@ -866,9 +1133,9 @@
     }
 
     // ── 5. 頁首標籤：⌄ 右邊、「交接對話串」左邊 ──
-    // 那一排是 claude.ai 框架管的；重繪會把我們的節點清掉，所以用 MutationObserver 補插（做法同 claude-chat-handover）。
+    // 那一排是 claude.ai 框架管的；重繪會把我們的節點清掉，所以用 MutationObserver 補插（做法同交接模組）。
     // 永遠插在 ⌄ 正後面；交接鈕 v1.2.0 起看到 .ccm-meter 會排在它後面，兩邊各自補插也不會互換位置。
-    // 字級、高度照同一排的既有元件（03 第⑮節）：2026-11-12 量到 14px／行高 20、⌄ 高 28、交接鈕左邊距 8、圓角 8。
+    // 字級、高度照同一排的既有元件：2026-11-12 量到 14px／行高 20、⌄ 高 28、交接鈕左邊距 8、圓角 8。
     let el = null;
     function mount() {
         const more = TOOLS.hdr().more;
@@ -901,7 +1168,7 @@
         const L = state.last;
         // v0.9.0：已交接的舊串（標題開頭 (old)）只是翻資料，百分比沒有意義：只寫「已交接」、淡色、沒有燈帶（使用者定，2026-12-02）
         if (isOldTitle()) {
-            el.style.display = 'inline-flex'; setTxt('已交接'); el.title = '標題開頭是 (old)：腳本在這串不會自動做任何事';
+            el.style.display = 'inline-flex'; setTxt(tr('已交接')); el.title = tr('標題開頭是 (old)：腳本在這串不會自動做任何事');
             paint('old'); renderStrip(null); renderPanel(); return;
         }
         el.style.display = L || state.err ? 'inline-flex' : 'none';
@@ -910,15 +1177,15 @@
         // v0.15.1：標籤固定寬、只放百分比（使用者：跟交接鈕一樣大）。原本接在後面的補充字改放提示：
         // 建議換串另有藍色外框、自動暫停另有底部燈帶流光
         setTxt(Math.round(L.pct * 100) + '%');
-        const extra = [L.over ? '已到停止門檻，該歸檔交接了' : '', L.switchWorth ? 'Claude 建議換串' : '', isPaused() ? '自動觸發已暫停' : gate() === 'stale' ? '不自動（超過 ' + CFG.STALE_DAYS + ' 天）' : ''].filter(Boolean);
-        el.title = (extra.length ? extra.join('・') + '\n' : '') + '點一下看詳細資料';
+        const extra = [L.over ? tr('已到停止門檻，該歸檔交接了') : '', L.switchWorth ? tr('Claude 建議換串') : '', isPaused() ? tr('自動觸發已暫停') : gate() === 'stale' ? tr('不自動（超過 {n} 天）', { n: CFG.STALE_DAYS }) : ''].filter(Boolean);
+        el.title = (extra.length ? extra.join(tr('・')) + '\n' : '') + tr('點一下看詳細資料');
         paint(L.pct >= opts().thr ? 'high' : L.pct >= CFG.WARN_PCT ? 'warn' : L.switchWorth ? 'sug' : 'normal');
         renderStrip(L.pct >= opts().thr ? 'red' : L.pct >= CFG.WARN_PCT ? 'yellow' : L.switchWorth ? 'blue' : null);
         renderPanel();
     }
 
     // ── 6. 詳細面板（點標籤開關）：主數字 → 判斷 → 依據 → 〔校正〕（mockup【28_圖】定案）──
-    // 掛在 body、fixed 對齊標籤左下：放進框架那一排會被重繪清掉（03 第⑨節）。
+    // 掛在 body、fixed 對齊標籤左下：放進框架那一排會被重繪清掉。
     let panel = null;
     const isDark = () => { const bg = getComputedStyle(document.body).backgroundColor.match(/\d+/g) || [255, 255, 255]; return (0.299 * bg[0] + 0.587 * bg[1] + 0.114 * bg[2]) < 128; };
     // v0.14.0：頁首兩顆按鈕照 claude.ai 右側 Artifact 分頁的膠囊（2026-12-10 從使用者兩份 SingleFile 存檔量墊底的 span）：
@@ -931,10 +1198,11 @@
         ensureUiCss();
         node.classList.add('ccm-ui', 'ccm-pill', 'ccm-raised');
         node.classList.toggle('ccm-dark', isDark());
+        node.classList.toggle('ccm-en', TOOLS.lang() === 'en');
         const t = tone === 'normal' ? '' : (tone || '');
         if (node.dataset.tone !== t) node.dataset.tone = t;
     }
-    const man = n => (n / 1e4).toFixed(1).replace(/\.0$/, '') + ' 萬';
+    const man = n => (TOOLS.lang() === 'en' ? (n >= 1e6 ? (n / 1e6).toFixed(2).replace(/\.?0+$/, '') + 'M' : Math.round(n / 1e3) + 'k') : (n / 1e4).toFixed(1).replace(/\.0$/, '') + ' 萬');
     function onEsc(e) { if (e.key === 'Escape' && panel) { e.preventDefault(); e.stopPropagation(); closePanel(); } }
     function onOutside(e) { if (panel && !panel.contains(e.target) && !(el && el.contains(e.target))) closePanel(); }
     function closePanel() {
@@ -946,7 +1214,7 @@
     // ── v0.14.2：面板的共用樣式（一份樣式表，面板裡的元件一律套 class，不再各自寫 inline 顏色）──
     // 顏色直接用 claude.ai 自己的設計變數（--cds-*），跟著網站主題走；括號裡是 2026-12-10 從使用者存的頁面量到的值，
     // 變數不存在時才用（.ccm-dark＝深色那一組）。外框圓角、陰影照 claude.ai 帳號選單（彈出選單）。
-    // v0.15.0：整支腳本的介面照 03 第㉔節「設計系統」改寫——
+    // v0.15.0：整支腳本的介面照同一套設計系統改寫——
     //   token（--ccm-*）→ 元件 class → 畫面只套 class。顏色、間距、字級只出現在這裡；深淺色只換 token 值（.ccm-dark）。
     //   頁首兩顆（.ccm-pill）與面板（.ccm-panel）共用同一組 token 與「浮起來」元件（.ccm-raised），不再一份 JS 常數、一份 CSS。
     //   掛在 claude.ai 上：token 先接網站的設計變數（--cds-*），括號裡是 2026-12-10 從使用者存檔量到的值當備援。
@@ -954,7 +1222,7 @@
 .ccm-ui{
  --ccm-s1:4px;--ccm-s2:8px;--ccm-s3:12px;--ccm-s4:16px;
  --ccm-fs:14px;--ccm-lh:20px;--ccm-fs-sm:13px;--ccm-lh-sm:18px;--ccm-h:28px;--ccm-r:8px;
- --ccm-col:73px;--ccm-pill-w:80px; /* 頁首兩顆同寬（4 個字＋左右內距；用量標籤＝圓點＋100%） */ /* 面板柵格：內容寬 316＝4 欄 × 73＋3 × 間距 8（03 第㉒節；分段選項的 4 格也是這個） */
+ --ccm-col:73px;--ccm-pill-w:80px; /* 頁首兩顆同寬（4 個字＋左右內距；用量標籤＝圓點＋100%） */ /* 面板柵格：內容寬 316＝4 欄 × 73＋3 × 間距 8（分段選項的 4 格也是這個） */
  --ccm-base:var(--cds-bg-000,#fff);--ccm-bg:var(--cds-surface-popover,#fff);
  --ccm-fg:var(--cds-text-primary,rgba(0,0,0,.9));--ccm-dim:var(--cds-text-secondary,rgba(0,0,0,.6));--ccm-line:rgba(0,0,0,.1);
  --ccm-track:var(--cds-fill-ghost-hover,rgba(0,0,0,.05));--ccm-accent:var(--cds-fill-accent,#257de0);--ccm-off:rgba(0,0,0,.25);
@@ -964,6 +1232,7 @@
  --ccm-raise-sh:0 1px 3px rgba(0,0,0,.14);--ccm-raise-sh-hov:0 2px 6px rgba(0,0,0,.18);--ccm-raise-sh-press:none;
  --ccm-tone-ok:#2e9e6b;--ccm-tone-old:#a3a29d;
  --ccm-tone-warn:#c98a00;--ccm-tone-warn-fg:#7a4f00;--ccm-tone-high:#c8372d;--ccm-tone-high-fg:#9b1c1c;--ccm-tone-sug:#2f6fdb;--ccm-tone-sug-fg:#1e4fa6}
+.ccm-ui.ccm-en{--ccm-pill-w:96px} /* 英文的狀態字比較長 */
 .ccm-ui.ccm-dark{
  --ccm-base:rgb(25,25,25);--ccm-bg:var(--cds-surface-popover,#303030);
  --ccm-fg:var(--cds-text-primary,rgba(255,255,255,.93));--ccm-dim:var(--cds-text-secondary,rgba(255,255,255,.57));--ccm-line:rgba(255,255,255,.1);
@@ -978,7 +1247,7 @@
 .ccm-raised{box-sizing:border-box;border:1px solid var(--ccm-raise-bd);background:linear-gradient(var(--ccm-lift),var(--ccm-lift)),var(--ccm-base);box-shadow:var(--ccm-raise-sh);transition:box-shadow .12s,background .12s,border-color .12s}
 .ccm-raised:hover{border-color:var(--ccm-raise-bd-hov);background:linear-gradient(var(--ccm-lift-hov),var(--ccm-lift-hov)),var(--ccm-base);box-shadow:var(--ccm-raise-sh-hov)}
 .ccm-raised:active{background:linear-gradient(var(--ccm-lift-press),var(--ccm-lift-press)),var(--ccm-base);box-shadow:var(--ccm-raise-sh-press)}
-/* 焦點：鍵盤移動時看得到（03 第⑮節），滑鼠點不出現 */
+/* 焦點：鍵盤移動時看得到，滑鼠點不出現 */
 .ccm-ui :focus-visible,.ccm-ui:focus-visible{outline:2px solid var(--ccm-focus);outline-offset:2px}
 /* 頁首膠囊 */
 /* v0.15.3：寬度加 !important 鎖死（使用者 2026-12-15 實機：用量標籤還是隨內容／版面變寬）。頁首外框是網站的，
@@ -1053,7 +1322,7 @@
         panel.className = 'ccm-ui ccm-panel';
         ensureUiCss();
         document.body.append(panel);
-        document.addEventListener('keydown', onEsc, true);      // 捕獲階段：一次只關最上層（03 第⑮節）
+        document.addEventListener('keydown', onEsc, true);      // 捕獲階段：一次只關最上層
         document.addEventListener('pointerdown', onOutside, true);
         renderPanel();
     }
@@ -1072,41 +1341,41 @@
         const row = (txt, css, cls) => { const x = document.createElement('div'); x.style.cssText = css || ''; if (cls) x.className = cls; x.textContent = txt; return x; };
         const parts = [];
         // v0.9.0：已交接的舊串只放一句說明（不放用量、續做、交接這些會催你動作的段落）
-        if (old) { const n = row('這串已交接（標題開頭是 (old)），腳本在這裡不會自動做任何事；把 (old) 拿掉就恢復。', '', 'ccm-ui-dim'); n.className += ' ccm-old-note'; panel.replaceChildren(n); return; }
+        if (old) { const n = row(tr('這串已交接（標題開頭是 (old)），腳本在這裡不會自動做任何事；把 (old) 拿掉就恢復。'), '', 'ccm-ui-dim'); n.className += ' ccm-old-note'; panel.replaceChildren(n); return; }
         if (L) {
-            parts.push(row(man(L.C) + ' / ' + man(L.win) + '（' + Math.round(L.pct * 100) + '%）', 'font-weight:600'));
+            parts.push(row(man(L.C) + ' / ' + man(L.win) + tr('（{n}%）', { n: Math.round(L.pct * 100) }), 'font-weight:600'));
             const j = document.createElement('div'); j.className = 'ccm-ui-gap';
             // v0.4.0：結論由 Claude 判斷（〔建議交接〕那一行）；回本輪數只是公式估計，留著當參考
-            j.append('Claude 的建議：', Object.assign(document.createElement('b'), { textContent: L.switchWorth ? '建議換串' : '沒有建議' }));
+            j.append(tr('Claude 的建議：'), Object.assign(document.createElement('b'), { textContent: L.switchWorth ? tr('建議換串') : tr('沒有建議') }));
             if (L.suggest) j.append(document.createElement('br'), L.suggest);
-            j.append(document.createElement('br'), '換新對話串約 ' + (isFinite(L.nStar) ? Math.ceil(L.nStar) : '—') + ' 輪後回本（公式估計）');
+            j.append(document.createElement('br'), tr('換新對話串約 {n} 輪後回本（公式估計）', { n: isFinite(L.nStar) ? Math.ceil(L.nStar) : '—' }));
             parts.push(j);
             const basis = row('', '', 'ccm-ui-basis');
             // v0.14.2：讀到伺服器實際用量時，F／k 是估算用的參數，跟顯示的數字無關，不列
-            if (L.server) basis.append('用量來源：' + L.source + '・v' + VERSION);
-            else basis.append('用量來源：' + L.source + (L.calib ? '（' + L.calib.ago + ' 則訊息前）' : ''), document.createElement('br'),
-                '估算參數：固定部分 F ' + man(L.fixed) + '・係數 k ' + L.k + (L.compacted ? '（壓縮過，k 用' + L.kSrc + '）' : '') + '・v' + VERSION);
+            if (L.server) basis.append(tr('用量來源：') + tr(L.source) + tr('・') + 'v' + VERSION);
+            else basis.append(tr('用量來源：') + tr(L.source) + (L.calib ? tr('（{n} 則訊息前）', { n: L.calib.ago }) : ''), document.createElement('br'),
+                tr('估算參數：固定部分 F {f}・係數 k {k}', { f: man(L.fixed), k: L.k }) + (L.compacted ? tr('（壓縮過，k 用{src}）', { src: tr(L.kSrc) }) : '') + tr('・') + 'v' + VERSION);
             if (L.lastCompact) {
                 const lc = L.lastCompact, hm = t => t ? new Date(t).toTimeString().slice(0, 5) : '?';
-                basis.append(document.createElement('br'), '上次壓縮：壓縮前最後實測 ' + man(lc.before) + '（' + hm(lc.beforeAt) + '），到壓縮後第一次實測之間 '
-                    + lc.tools + ' 次工具呼叫' + (lc.gap ? '，中間有中斷或久未動作' : ''));
+                basis.append(document.createElement('br'), tr('上次壓縮：壓縮前最後實測 {v}（{t}），到壓縮後第一次實測之間 {n} 次工具呼叫', { v: man(lc.before), t: hm(lc.beforeAt), n: lc.tools })
+                    + (lc.gap ? tr('，中間有中斷或久未動作') : ''));
             }
             parts.push(basis);
-        } else parts.push(row(state.err ? '⚠ ' + state.err : '還沒有資料', '', 'ccm-ui-dim'));
+        } else parts.push(row(state.err ? '⚠ ' + state.err : tr('還沒有資料'), '', 'ccm-ui-dim'));
         if (L && state.err) parts.push(row('⚠ ' + state.err, '', 'ccm-ui-small ccm-ui-warn'));
         const act = row('', '', 'ccm-ui-row');
         const b = document.createElement('button');
         b.type = 'button'; b.className = 'ccm-ui-btn ccm-raised ccm-calib';
-        b.textContent = busy ? '校正中…' : '校正';
-        b.title = '送 /context 量一次實際用量';
+        b.textContent = busy ? tr('校正中…') : tr('校正');
+        b.title = tr('送 /context 量一次實際用量');
         const off = busy || typing;
         b.setAttribute('aria-disabled', off ? 'true' : 'false');
-        const why = row(typing && !busy ? '輸入框有字，先送出或清空' : (L && L.server && !busy ? '已讀伺服器實際用量，通常不用校正' : ''), '', 'ccm-ui-small' + (typing && !busy ? ' ccm-ui-warn' : ''));
+        const why = row(typing && !busy ? tr('輸入框有字，先送出或清空') : (L && L.server && !busy ? tr('已讀伺服器實際用量，通常不用校正') : ''), '', 'ccm-ui-small' + (typing && !busy ? ' ccm-ui-warn' : ''));
         why.className += ' ccm-why';
         b.addEventListener('click', () => {
             if (off) return;
             const cid = (location.pathname.match(CHAT_RE) || [])[1], idx = state.last && state.last.calib ? state.last.calib.idx : -1;
-            sendContext('校正').then(ok => { if (ok && cid) state.pendManual = { cid, idx, t: Date.now() }; });
+            sendContext(tr('校正')).then(ok => { if (ok && cid) state.pendManual = { cid, idx, t: Date.now() }; });
         });
         act.append(why, b); // 說明靠左、按鈕靠右
         parts.push(act);
@@ -1115,7 +1384,7 @@
         panel.replaceChildren(...parts);
     }
     // ── 6b. 面板的「自動續做」「自動交接」「自動允許授權」三段（mockup 1–3、6–7 區）──
-    // 分段選項照語音輸入法設定頁的 .seg（選中 65×28、間距 16、框圓角 12、選中圓角 9；03 第㉒節）
+    // 分段選項：選中 65×28、間距 16、框圓角 12、選中圓角 9
     function seg(items, cur, onPick, disabled, cols) {
         const box = document.createElement('div');
         box.className = 'ccm-seg';
@@ -1162,11 +1431,11 @@
         const sec = uiDiv('ccm-ui-sec ccm-sec-pause');
         // v0.15.4：自動續做沒有自己的開關，標題段併進總開關（使用者 2026-12-15）；續做進度改在這裡的狀態字
         const L = state.last || {};
-        const st = !on ? '已暫停' : L.continuing ? '續做中・已自動 ' + (L.autoN || 0) + ' 次' : '運作中';
-        sec.append(uiHead('自動觸發', st, toggle(on, false, v => setPaused(!v), '自動觸發')));
-        sec.append(on ? uiSmall('總開關：關掉後續做、交接、自動允許授權、補送、重置後繼續都會停著，打開後接著做；Tampermonkey 選單也能切換')
-                      : uiSmall('所有自動動作都停著；每個分頁、重新整理後都維持暫停，要你自己打開', true));
-        if (on && g === 'stale') sec.append(uiSmall('這串最後一則超過 ' + CFG.STALE_DAYS + ' 天，腳本不自動；送出新訊息後恢復', true));
+        const st = !on ? tr('已暫停') : L.continuing ? tr('續做中・已自動 {n} 次', { n: L.autoN || 0 }) : tr('運作中');
+        sec.append(uiHead(tr('自動觸發'), st, toggle(on, false, v => setPaused(!v), tr('自動觸發'))));
+        sec.append(on ? uiSmall(tr('總開關：關掉後續做、交接、自動允許授權、補送、重置後繼續都會停著，打開後接著做；Tampermonkey 選單也能切換'))
+                      : uiSmall(tr('所有自動動作都停著；每個分頁、重新整理後都維持暫停，要你自己打開'), true));
+        if (on && g === 'stale') sec.append(uiSmall(tr('這串最後一則超過 {n} 天，腳本不自動；送出新訊息後恢復', { n: CFG.STALE_DAYS }), true));
         return sec;
     }
     function autoSections() {
@@ -1175,22 +1444,22 @@
         // 自動續做
         // v0.15.4：不再是獨立一段（沒有標題、分隔線），接在「自動觸發」底下；class 留著給測試找
         const s1 = uiDiv('ccm-sec-cont');
-        s1.append(uiDiv('ccm-ui-label', '停止門檻'), uiSmall('用量到這條線就亮紅燈、請 Claude 歸檔交接（自動交接開著時）；自動續做加上下一批會超過也停。實測約 63% 就會被自動壓縮，要留歸檔交接的空間'));
+        s1.append(uiDiv('ccm-ui-label', tr('停止門檻')), uiSmall(tr('用量到這條線就亮紅燈、請 Claude 歸檔交接（自動交接開著時）；自動續做加上下一批會超過也停。實測約 63% 就會被自動壓縮，要留歸檔交接的空間')));
         const t = uiDiv('ccm-ui-gap ccm-ui-ctl'); t.append(seg(THR_OPTS.map(v => [v, Math.round(v * 100) + '%']), o.thrSet, v => setOpt('thr', v))); s1.append(t);
-        if (o.cap && o.thr < o.thrSet) s1.append(uiSmall('這台實測過 ' + P(o.cap.at) + '% 就被壓縮，實際用 ' + P(o.thr) + '%', true));
-        s1.append(uiDiv('ccm-ui-label', '停下來時'), uiSmall('到門檻、連續自動 ' + CFG.CONT_MAX + ' 次時，請 Claude 做到哪裡再停'));
-        const u = uiDiv('ccm-ui-gap ccm-ui-ctl'); u.append(seg([['draft', '只記草稿'], ['archive', '先歸檔'], ['handoff', '歸檔交接']], effOnStop(o), v => setOpt('onStop', v), null, 4)); s1.append(u); // 4 欄對齊上面的門檻
+        if (o.cap && o.thr < o.thrSet) s1.append(uiSmall(tr('這台實測過 {a}% 就被壓縮，實際用 {b}%', { a: P(o.cap.at), b: P(o.thr) }), true));
+        s1.append(uiDiv('ccm-ui-label', tr('停下來時')), uiSmall(tr('到門檻、連續自動 {n} 次時，請 Claude 做到哪裡再停', { n: CFG.CONT_MAX })));
+        const u = uiDiv('ccm-ui-gap ccm-ui-ctl'); u.append(seg([['draft', tr('只記草稿')], ['archive', tr('先歸檔')], ['handoff', tr('歸檔交接')]], effOnStop(o), v => setOpt('onStop', v), null, 4)); s1.append(u); // 4 欄對齊上面的門檻
         out.push(s1);
         // 自動交接
         const s2 = uiDiv('ccm-ui-sec ccm-sec-handoff');
         const n = load('ahn', 0), canH = effOnStop(o) === 'handoff';
-        const st = !o.autoHandoff || !canH ? '沒有開啟' : '已自動交接 ' + n + ' 次';
-        s2.append(uiHead('自動交接', st, toggle(o.autoHandoff && canH, !canH, v => setOpt('autoHandoff', v), '自動交接')));
-        s2.append(canH ? uiSmall('用量到停止門檻、Claude 寫〔建議交接〕或自動續做停下時，自動請它歸檔交接；〔交接就緒〕出來後不管開關都會自動開新串')
-                       : uiSmall('「停下來時」選「歸檔交接」才能自動交接', true));
+        const st = !o.autoHandoff || !canH ? tr('沒有開啟') : tr('已自動交接 {n} 次', { n });
+        s2.append(uiHead(tr('自動交接'), st, toggle(o.autoHandoff && canH, !canH, v => setOpt('autoHandoff', v), tr('自動交接'))));
+        s2.append(canH ? uiSmall(tr('用量到停止門檻、Claude 寫〔建議交接〕或自動續做停下時，自動請它歸檔交接；〔交接就緒〕出來後不管開關都會自動開新串'))
+                       : uiSmall(tr('「停下來時」選「歸檔交接」才能自動交接'), true));
         // v0.9.0：手動強制換串（Claude 寫不了〔交接就緒〕時的退路）
         const fr = uiDiv('ccm-ui-row');
-        fr.append(uiSmall('Claude 寫不了交接時的退路：先自己複製開場白再按，不經過 Claude 直接開新對話串（會先確認）'), uiBtn('強制換串', 'ccm-force', forceHandover));
+        fr.append(uiSmall(tr('Claude 寫不了交接時的退路：先自己複製開場白再按，不經過 Claude 直接開新對話串（會先確認）')), uiBtn(tr('強制換串'), 'ccm-force', forceHandover));
         s2.append(fr);
         if (state.forceMsg) s2.append(uiSmall(state.forceMsg, true));
         out.push(s2);
@@ -1198,14 +1467,14 @@
         const s3 = uiDiv('ccm-ui-sec ccm-sec-allow');
         const cid = (location.pathname.match(CHAT_RE) || [])[1] || '';
         const logs = load('allowlog:' + cid, []);
-        s3.append(uiHead('自動允許授權', '本串已代按 ' + logs.length + ' 次', toggle(o.autoAllow, false, v => setOpt('autoAllow', v), '自動允許授權')));
-        s3.append(uiSmall('授權卡出現時，自動送卡片上的快捷鍵（有「一律允許此網站」就用它）；要你在對話裡親口同意的授權，腳本處理不了'));
+        s3.append(uiHead(tr('自動允許授權'), tr('本串已代按 {n} 次', { n: logs.length }), toggle(o.autoAllow, false, v => setOpt('autoAllow', v), tr('自動允許授權'))));
+        s3.append(uiSmall(tr('授權卡出現時，自動送卡片上的快捷鍵（有「一律允許此網站」就用它）；要你在對話裡親口同意的授權，腳本處理不了')));
         if (logs.length) {
             const lst = uiDiv('ccm-ui-small');
             (panel.__allLogs ? logs.slice().reverse() : logs.slice(-3).reverse()).forEach(x => lst.append(uiDiv('', x.time + ' ' + x.what)));
             s3.append(lst);
             if (logs.length > 3) {
-                const more = document.createElement('button'); more.type = 'button'; more.className = 'ccm-ui-link'; more.textContent = panel.__allLogs ? '只顯示最近 3 筆' : '顯示全部';
+                const more = document.createElement('button'); more.type = 'button'; more.className = 'ccm-ui-link'; more.textContent = panel.__allLogs ? tr('只顯示最近 3 筆') : tr('顯示全部');
                 more.addEventListener('click', e => { e.stopPropagation(); panel.__allLogs = !panel.__allLogs; renderPanel(); });
                 s3.append(more);
             }
@@ -1215,17 +1484,22 @@
         const s4 = uiDiv('ccm-ui-sec ccm-sec-cool');
         const pd = load('pend:' + cid, null), C = TOOLS.cooldown, rs = C ? C.resetAt() : 0;
         const hm = ep => { const x = new Date(ep * 1000); return (x.getMonth() + 1) + '/' + x.getDate() + ' ' + String(x.getHours()).padStart(2, '0') + ':' + String(x.getMinutes()).padStart(2, '0'); };
-        const st4 = !pd ? '沒有待補送' : !o.autoResend ? '有 1 則沒送出（補送已關）' : rs * 1000 > Date.now() ? '待補送・' + hm(rs) + ' 後送' : '待補送・等額度恢復';
-        s4.append(uiHead('重置後補送', st4, toggle(o.autoResend, false, v => setOpt('autoResend', v), '額度重置後補送')));
-        s4.append(uiSmall('額度用完時腳本自動送的訊息（〔自動〕、/context、交接請求）送不出去，等額度重置後再送一次；對話已經往下走就不送。被額度切斷的那一輪，重置後也會自動接著做'));
-        if (pd) s4.append(uiSmall('沒送出：' + pd.text.split('\n')[0].slice(0, 40)));
+        const st4 = !pd ? tr('沒有待補送') : !o.autoResend ? tr('有 1 則沒送出（補送已關）') : rs * 1000 > Date.now() ? tr('待補送・{t} 後送', { t: hm(rs) }) : tr('待補送・等額度恢復');
+        s4.append(uiHead(tr('重置後補送'), st4, toggle(o.autoResend, false, v => setOpt('autoResend', v), tr('額度重置後補送'))));
+        s4.append(uiSmall(tr('額度用完時腳本自動送的訊息（〔自動〕、/context、交接請求）送不出去，等額度重置後再送一次；對話已經往下走就不送。被額度切斷的那一輪，重置後也會自動接著做')));
+        if (pd) s4.append(uiSmall(tr('沒送出：') + pd.text.split('\n')[0].slice(0, 40)));
         if (state.resendLog) s4.append(uiSmall(state.resendLog.msg.slice(0, 50)));
-        if (state.blockedNote && state.blockedNote.cid === cid) s4.append(uiSmall('訊息送出後才被擋住、沒有回覆：重置後請自己按重試', true));
+        if (state.blockedNote && state.blockedNote.cid === cid) s4.append(uiSmall(tr('訊息送出後才被擋住、沒有回覆：重置後請自己按重試'), true));
         const or = uiDiv('ccm-ui-row');
-        or.append(uiDiv('ccm-ui-small', '額度重置倒數'), uiBtn('開啟倒數', 'ccm-cool-open', () => { if (C) C.open().then(m => { state.coolMsg = m || ''; renderPanel(); }); }));
+        or.append(uiDiv('ccm-ui-small', tr('額度重置倒數')), uiBtn(tr('開啟倒數'), 'ccm-cool-open', () => { if (C) C.open().then(m => { state.coolMsg = m || ''; renderPanel(); }); }));
         s4.append(or);
         if (state.coolMsg) s4.append(uiSmall(state.coolMsg, true));
         out.push(s4);
+        // ── 語言（v0.17.0）：標題固定兩種語言都寫，選錯了也找得回來 ──
+        const s5 = uiDiv('ccm-ui-sec ccm-sec-lang');
+        s5.append(uiDiv('', '語言 Language'), uiSmall(tr('介面與腳本送出的文字用哪一種；Claude 寫的格式兩種都認得')));
+        const lg = uiDiv('ccm-ui-gap ccm-ui-ctl'); lg.append(seg([['auto', tr('自動')], ['zh', '中文'], ['en', 'English']], o.lang, setLang, null, 4)); s5.append(lg);
+        out.push(s5);
         return out;
     }
     // 面板開著時，輸入框打字／清空要即時反映到〔校正〕的停用狀態
@@ -1238,18 +1512,18 @@
         if (panel) { const ed = document.querySelector(SEL.input); const t = !!(ed && ed.innerText.trim()); if (t !== panel.__typing) { panel.__typing = t; renderPanel(); } }
     }, 500);
 
-    // ── 7. 視窗底部燈帶（Z-Library 工具箱的底部燈帶同一套做法）：紅 ≥停止門檻 > 黃 ≥WARN_PCT > 藍 建議換串，一直呼吸 ──
+    // ── 7. 視窗底部燈帶：紅 ≥停止門檻 > 黃 ≥WARN_PCT > 藍 建議換串，一直呼吸 ──
     // 外層只管淡入淡出、內層只管上色與呼吸：呼吸會動 opacity，跟淡入淡出放同一個元素會互相打架。
     const STRIP = {
         blue:   { color: '#2979FF', white: 0.4,  alpha: 0.65 },
-        yellow: { color: '#F2B705', white: 0.6,  alpha: 0.65 }, // Z-Library 沒有黃，新調（mockup 定案）
+        yellow: { color: '#F2B705', white: 0.6,  alpha: 0.65 }, // mockup 定案
         red:    { color: '#FF0000', white: 0.28, alpha: 0.65 },
     };
     // v0.9.0 暫停自動觸發時：流光（漸層色帶沿燈條往右流、循環不斷，亮度不閃；使用者定，2026-12-02）。
-    // 顏色取語音輸入法「山形」的配色（bgtsai/VoiceInputTW tw/tw_wave.py 的 aurD／aurL，深淺色各一組）。
+    // 顏色深淺色各一組。
     // 原本就有燈號（紅／黃／藍）時，流光與燈號交替淡入淡出（SWAP_S 一輪），兩種狀態都看得到；系統開了「減少動態效果」就只顯示不動的漸層。
     // 結構：strip（淡入淡出）> a（燈號：交替）> a.inner（上色＋呼吸）；b（流光：交替＋裁切）> b.inner（寬 200%、往左平移一半＝無縫循環）。
-    // 呼吸、交替、淡入淡出各自動 opacity，放不同層才不會互相蓋掉（同 03 第㉓節）。
+    // 呼吸、交替、淡入淡出各自動 opacity，放不同層才不會互相蓋掉。
     const FLOW = { dark: ['#3DF0D2', '#4FA3FF', '#A98BFF', '#FF7AC8'], light: ['#00A896', '#2B74E8', '#7E55EA', '#DB3E97'] };
     const FLOW_S = 4;   // 流光走完一輪的秒數
     const SWAP_S = 6;   // 流光與燈號交替一輪的秒數（各約一半，淡入淡出各約 0.6 秒）
@@ -1305,13 +1579,13 @@
     setInterval(() => { const dk = isDark(); if (dk !== lastDark) { lastDark = dk; if (el && el.isConnected) render(); const hb = document.querySelector('.cho-btn'); if (hb) hb.classList.toggle('ccm-dark', dk); renderPanel(); } }, 1000);
     setInterval(() => { if (location.pathname !== lastPath) { lastPath = location.pathname; state.last = null; state.pageAt = Date.now(); render(); if (CHAT_RE.test(lastPath)) scheduleRefresh(); } }, 1000);
     // ── 8. 送出時在訊息尾端附用量標記：[ctx 47%・47.2萬] ──
-    // Claude 在 claude.ai 遠端工作階段看不到 hook、也送不了 /context；附在使用者訊息裡是它每輪唯一讀得到的地方（01 第⑫條）。
+    // Claude 在 claude.ai 遠端工作階段看不到 hook、也送不了 /context；附在使用者訊息裡是它每輪唯一讀得到的地方。
     // 做法：攔下送出（Enter、送出鈕）→ 游標移到尾端、新段落插入標記 → 下一格再按一次送出鈕（帶旗標放行）。
     // 不在攔截當下直接放行：ProseMirror 讀 DOM 變動是非同步的，同一個事件裡送出可能送到加標記前的內容。
     // 以 / 開頭的不加（/context 這類本機指令，加了會變成一般訊息）；已經有標記、還沒有估算值時也不加。
-    const TAG_RE = /\[ctx \d+%・[\d.]+萬\]\s*$/;
+    const TAG_RE = /\[ctx \d+%(?:・[\d.]+萬| · [\d.]+k)\]\s*$/;
     let passSend = false;
-    function tagText() { const L = state.last; return L ? '[ctx ' + Math.round(L.pct * 100) + '%・' + (L.C / 1e4).toFixed(1) + '萬]' : ''; }
+    function tagText() { const L = state.last; return L ? '[ctx ' + Math.round(L.pct * 100) + '%' + (TOOLS.lang() === 'en' ? ' · ' + Math.round(L.C / 1e3) + 'k]' : '・' + (L.C / 1e4).toFixed(1) + '萬]') : ''; }
     function shouldTag(ed) {
         if (!CFG.TAG_ON_SEND || passSend || state.autoPending || !ed || !CHAT_RE.test(location.pathname)) return false;
         if (isOldTitle()) return false; // v0.9.0：已交接的舊串只是翻資料，用量沒有意義，不附標記
@@ -1324,7 +1598,7 @@
         document.execCommand('insertText', false, '\n' + tagText());
         setTimeout(() => {
             const btn = document.querySelector(SEL.send);
-            if (!btn) { state.err = '用量標記：找不到送出鈕（標記已加在輸入框，請手動送出）'; render(); return; }
+            if (!btn) { state.err = tr('用量標記：找不到送出鈕（標記已加在輸入框，請手動送出）'); render(); return; }
             passSend = true; try { btn.click(); } finally { passSend = false; }
         }, 60);
     }
@@ -1352,13 +1626,13 @@
     let mountTimer = null;
     new MutationObserver(() => {
         if (mountTimer) return;
-        mountTimer = setTimeout(() => { mountTimer = null; try { const split = TOOLS.hdr().bar; if (split && (!el || !split.contains(el))) render(); } catch (e) { console.log('[ClaudeChatTools] 掛標籤失敗', e); } }, 300);
+        mountTimer = setTimeout(() => { mountTimer = null; try { const split = TOOLS.hdr().bar; if (split && (!el || !split.contains(el))) render(); } catch (e) { console.log(tr('[ClaudeChatTools] 掛標籤失敗'), e); } }, 300);
     }).observe(document, { childList: true, subtree: true }); // 觀察 document 本身：Chromium 在 document-start 時 documentElement 可能還是 null，observe 會丟例外、後面的程式整段不跑（測試實測）
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', render, { once: true }); else render();
-    console.log('[ClaudeChatTools] 用量模組已載入');
+    console.log(tr('[ClaudeChatTools] 用量模組已載入'));
     })();
 
-    // ════════ 模組二：/context 方格圖（原 claude-context-usage-grid v1.1.0）════════
+    // ════════ 模組二：/context 方格圖════════
     whenReady(function () {
 
   const CARD_CLASS = 'cug-card';
@@ -1458,7 +1732,7 @@
 
   function buildCard(data, prev, root) {
     const card = el('div', CARD_CLASS);
-    // v1.1.0：/context 之後會由 claude-context-meter 自動送，每次都攤開會佔掉對話版面，所以預設只剩一顆按鈕（使用者定案）。
+    // v1.1.0：/context 之後會由用量模組自動送，每次都攤開會佔掉對話版面，所以預設只剩一顆按鈕（使用者定案）。
     // 兩層：〔顯示用量詳細資料〕→ 方格圖；方格圖底下〔顯示原始資料〕→ 原文。狀態記在 root 上，卡片重建時不會跑掉。
     const expand = el('button', 'cug-expand');
     expand.type = 'button';
@@ -1476,7 +1750,7 @@
 
     if (prev && prev.rows['Messages'] && data.rows['Messages'] &&
         data.rows['Messages'].tokens < prev.rows['Messages'].tokens * (1 - COMPACT_DROP_RATIO)) {
-      detail.appendChild(el('div', 'cug-note', '與上一次相比 Messages 大幅減少，中間可能發生過壓縮'));
+      detail.appendChild(el('div', 'cug-note', tr('與上一次相比 Messages 大幅減少，中間可能發生過壓縮')));
     }
 
     const body = el('div', 'cug-body');
@@ -1510,7 +1784,7 @@
     const deferred = Object.keys(data.rows).filter(k => /deferred/i.test(k));
     if (deferred.length) {
       legend.appendChild(el('div', 'cug-foot',
-        '未計入總量：' + deferred.map(k => k + ' ' + fmtTokens(data.rows[k].tokens)).join('、')));
+        tr('未計入總量：') + deferred.map(k => k + ' ' + fmtTokens(data.rows[k].tokens)).join(tr('、'))));
     }
     body.appendChild(legend);
     detail.appendChild(body);
@@ -1520,8 +1794,8 @@
     const sync = () => {
       const exp = root.getAttribute(EXP_ATTR) === '1';
       const open = root.getAttribute(OPEN_ATTR) === '1';
-      expand.textContent = exp ? '隱藏用量詳細資料' : '顯示用量詳細資料';
-      toggle.textContent = open ? '隱藏原始資料' : '顯示原始資料';
+      expand.textContent = exp ? tr('隱藏用量詳細資料') : tr('顯示用量詳細資料');
+      toggle.textContent = open ? tr('隱藏原始資料') : tr('顯示原始資料');
     };
     expand.addEventListener('click', () => {
       const exp = root.getAttribute(EXP_ATTR) === '1';
@@ -1575,13 +1849,14 @@
       const text = root.innerText || root.textContent;
       let entry = cache.get(root);
       if (!entry || entry.text !== text) {
-        entry = { text, data: parseContextText(text) };
+        // 收合後 innerText 只剩按鈕的字、解析不到：沿用上次的資料，不然之後的重畫（換語言、跟上一次比的差額）都拿不到
+        entry = { text, data: parseContextText(text) || (entry && entry.data) };
         cache.set(root, entry);
       }
       const data = entry.data;
       if (!data) continue;
 
-      const prevKey = prev ? JSON.stringify(prev.rows) : '';
+      const prevKey = TOOLS.lang() + (prev ? JSON.stringify(prev.rows) : ''); // 換語言也要重畫
       const existing = root.querySelector(':scope > .' + CARD_CLASS);
       if (!existing || existing.dataset.prev !== prevKey) {
         if (existing) existing.remove();
@@ -1682,7 +1957,7 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
   process();
     });
 
-    // ════════ 模組三：交接對話串（原 claude-chat-handover v1.2.0）════════
+    // ════════ 模組三：交接對話串════════
     whenReady(function () {
 
   const VERSION = TOOLS_VERSION;
@@ -1710,7 +1985,7 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
   const TITLE_UNCHANGED_STABLE_MS = 20000; // 標題從頭到尾沒變時，等這麼久就當作定案
   const WAIT_TITLE_MAX_MS = 90000;   // 等自動標題的總上限
   const RECHECK_AFTER_RENAME_MS = 5000;  // 改完新對話名稱後，隔這麼久再確認沒被自動標題蓋掉
-  const SYNC_THROTTLE_MS = 500;      // 掛按鈕的節流間隔（claude.ai DOM 一直有小變動，不能用 debounce，見 22 號第③節）
+  const SYNC_THROTTLE_MS = 500;      // 掛按鈕的節流間隔（claude.ai DOM 一直有小變動，不能用 debounce）
 
   const RESTORE_KEY = 'cho-restore'; // sessionStorage：還原舊名稱時，整頁回到舊對話後要做的事
 
@@ -1722,7 +1997,7 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
     for (;;) {
       const v = fn();
       if (v) return v;
-      if (Date.now() - t0 > timeout) throw new Error(`等不到${what}（${timeout / 1000} 秒）`);
+      if (Date.now() - t0 > timeout) throw new Error(tr('等不到{what}（{n} 秒）', { what: tr(what), n: timeout / 1000 }));
       await sleep(POLL_MS);
     }
   }
@@ -1784,14 +2059,14 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
     let input = findNameInput();
     if (!input) {
       const tb = h0.title;
-      if (!tb) throw new Error('找不到標題按鈕');
+      if (!tb) throw new Error(tr('找不到標題按鈕'));
       tb.click();
       input = await waitFor(findNameInput, 2000, '改名輸入框').catch(() => null);
     }
     if (!input) {
       // 備援：⌄ 選單 → 重新命名
       const more = h0.more && h0.more.isConnected ? h0.more : TOOLS.hdr().more;
-      if (!more) throw new Error('找不到標題旁的 ⌄ 按鈕');
+      if (!more) throw new Error(tr('找不到標題旁的 ⌄ 按鈕'));
       more.click();
       const item = await waitFor(() => document.querySelector(SEL.renameMenuItem), WAIT_ELEMENT_MS, '選單的「重新命名」');
       item.click();
@@ -1806,7 +2081,7 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
       // Enter 沒生效時，試一次失焦送出
       const still = findNameInput();
       if (still) still.blur();
-      await waitFor(() => getTitle() === name, WAIT_ELEMENT_MS, `標題變成「${name}」`);
+      await waitFor(() => getTitle() === name, WAIT_ELEMENT_MS, tr('標題變成「{name}」', { name }));
     }
   }
 
@@ -1830,10 +2105,10 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
     ed.focus();
     const prevDraft = (ed.innerText || '').replace(/\n+$/, '').trim() ? (ed.innerText || '').replace(/\n+$/, '') : '';
     if (prevDraft) {
-      log('輸入框原本有內容，先存起來再清空：', prevDraft.slice(0, 40));
+      log(tr('輸入框原本有內容，先存起來再清空：'), prevDraft.slice(0, 40));
       clearEditor(ed);
       await sleep(300);
-      if (norm(ed.innerText || '')) throw new Error('清不掉輸入框原本的內容');
+      if (norm(ed.innerText || '')) throw new Error(tr('清不掉輸入框原本的內容'));
     }
     const head = norm(text).slice(0, 30);
     // 要「以交接文字開頭」才算成功；只檢查包含，殘留字接在前面時會誤判成功
@@ -1844,7 +2119,7 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
       dt.setData('text/plain', text);
       ed.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
     } catch (e) {
-      log('模擬貼上失敗，改用 insertText：', e);
+      log(tr('模擬貼上失敗，改用 insertText：'), e);
     }
     await sleep(300);
     if (!ok()) {
@@ -1853,7 +2128,7 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
       document.execCommand('insertText', false, text);
       await sleep(300);
     }
-    if (!ok()) throw new Error('交接文字填不進輸入框');
+    if (!ok()) throw new Error(tr('交接文字填不進輸入框'));
     return { ed, prevDraft };
   }
 
@@ -1861,7 +2136,7 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
     const btn = await waitFor(findSendBtn, 3000, '送出按鈕').catch(() => null);
     if (btn) btn.click();
     else {
-      log('找不到送出按鈕，改按 Enter');
+      log(tr('找不到送出按鈕，改按 Enter'));
       pressEnter(ed);
     }
   }
@@ -1881,7 +2156,7 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
         if (!changed && still >= TITLE_UNCHANGED_STABLE_MS) return last;
       }
       if (onTick) onTick(Math.round((Date.now() - t0) / 1000));
-      if (Date.now() - t0 > WAIT_TITLE_MAX_MS) throw new Error('等自動標題超過 90 秒');
+      if (Date.now() - t0 > WAIT_TITLE_MAX_MS) throw new Error(tr('等自動標題超過 90 秒'));
       await sleep(500);
     }
   }
@@ -1914,7 +2189,7 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
     });
     const row = document.createElement('div');
     row.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;margin-top:8px';
-    for (const [label, fn] of [...actions, ['關閉', () => { toastEl.remove(); toastEl = null; }]]) {
+    for (const [label, fn] of [...actions, [tr('關閉'), () => { toastEl.remove(); toastEl = null; }]]) {
       const b = mkBtn(label, false, c);
       b.onclick = () => fn(b);
       row.appendChild(b);
@@ -1945,7 +2220,7 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
       box.style.cssText = `width:520px;max-width:calc(100vw - 32px);background:${c.bg};color:${c.fg};border:1px solid ${c.line};border-radius:14px;padding:20px 24px;font:14px/1.6 ${ff};box-shadow:0 10px 40px rgba(0,0,0,.25)`;
 
       const h = document.createElement('div');
-      h.textContent = '交接對話串';
+      h.textContent = tr('交接對話串');
       h.style.cssText = 'font-size:18px;margin-bottom:12px';
       box.appendChild(h);
 
@@ -1964,24 +2239,24 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
       };
 
       if (info.errors.length) {
-        row('無法執行', info.errors.join('\n'), c.err);
+        row(tr('無法執行'), info.errors.join('\n'), c.err);
       } else {
-        row('舊對話串改名', info.oldName === info.current ? `${info.current}（已是這個名稱，不改）` : `${info.current}  →  ${info.oldName}`);
-        row('新對話串（建立在「' + info.project + '」）', info.newName);
-        if (info.request) row('接下來', '先請 Claude 歸檔、準備交接內容；它寫好開場白後，自動開新對話串並送出', c.sub);
-        else row(`交接文字（共 ${info.lineCount} 行）`, info.preview, c.sub);
+        row(tr('舊對話串改名'), info.oldName === info.current ? tr('{name}（已是這個名稱，不改）', { name: info.current }) : `${info.current}  →  ${info.oldName}`);
+        row(tr('新對話串（建立在「{p}」）', { p: info.project }), info.newName);
+        if (info.request) row(tr('接下來'), tr('先請 Claude 歸檔、準備交接內容；它寫好開場白後，自動開新對話串並送出'), c.sub);
+        else row(tr('交接文字（共 {n} 行）', { n: info.lineCount }), info.preview, c.sub);
       }
 
       const btns = document.createElement('div');
       btns.style.cssText = 'display:flex;gap:10px;justify-content:flex-end;margin-top:16px';
-      const cancel = mkBtn('取消', false, c);
-      const ok = mkBtn('確認', true, c);
+      const cancel = mkBtn(tr('取消'), false, c);
+      const ok = mkBtn(tr('確認'), true, c);
       if (info.errors.length) { ok.disabled = true; ok.style.opacity = '.4'; ok.style.cursor = 'not-allowed'; }
       btns.append(cancel, ok);
       box.appendChild(btns);
       mask.appendChild(box);
 
-      // 鎖背景捲動：收起捲軸、body 補捲軸寬（03 號第㉒節）
+      // 鎖背景捲動：收起捲軸、body 補捲軸寬
       const sbw = window.innerWidth - document.documentElement.clientWidth;
       const prev = [document.documentElement.style.overflow, document.body.style.paddingRight];
       document.documentElement.style.overflow = 'hidden';
@@ -1994,7 +2269,7 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
         mask.remove();
         resolve(v);
       };
-      // Esc 一次只關這一層：捕獲階段處理並停止傳遞（03 號第⑮節）
+      // Esc 一次只關這一層：捕獲階段處理並停止傳遞
       const onKey = (e) => {
         if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(false); }
         else if (e.key === 'Enter' && !info.errors.length) { e.preventDefault(); e.stopPropagation(); close(true); }
@@ -2023,10 +2298,10 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
     const link = getProjectLink();
     const errors = [];
     const text = given || '';
-    if (!request && !text.trim()) errors.push('讀到的開場白是空的');
-    if (request && M && M.isWaiting()) errors.push('已經請 Claude 準備交接了，等它寫好〔交接就緒〕');
-    if (!current) errors.push('讀不到目前對話串的名稱');
-    if (!link) errors.push('這個對話串不在 Project 裡（標題列沒有 Project 連結）');
+    if (!request && !text.trim()) errors.push(tr('讀到的開場白是空的'));
+    if (request && M && M.isWaiting()) errors.push(tr('已經請 Claude 準備交接了，等它寫好〔交接就緒〕'));
+    if (!current) errors.push(tr('讀不到目前對話串的名稱'));
+    if (!link) errors.push(tr('這個對話串不在 Project 裡（標題列沒有 Project 連結）'));
 
     const names = current ? computeNames(current) : { oldName: '', newName: '' };
     const lines = text.replace(/\r\n/g, '\n').split('\n');
@@ -2034,12 +2309,12 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
     const preview = nonEmpty.slice(0, 2).join('\n') + (nonEmpty.length > 2 ? '\n…' : '');
     const info = { current, ...names, project: link ? link.textContent.trim() : '', preview, lineCount: lines.length, errors, request };
 
-    if (auto) { if (errors.length) { toast(['自動交接沒有執行', ...errors], 'err'); return; } }
+    if (auto) { if (errors.length) { toast([tr('自動交接沒有執行'), ...errors], 'err'); return; } }
     else if (!(await confirmDialog(info))) return;
     if (!auto && M) M.save('ahn', 0); // 手動交接：連續自動交接次數歸零（使用者定案）
     if (request) {
-      if (!M || !(await M.requestHandoff())) toast(['沒有送出交接請求', (M && M.state.err) || '輸入框有字或找不到送出鈕'], 'err');
-      else toast(['已請 Claude 歸檔並準備交接', '寫好開場白後會自動開新對話串'], 'info');
+      if (!M || !(await M.requestHandoff())) toast([tr('沒有送出交接請求'), (M && M.state.err) || tr('輸入框有字或找不到送出鈕')], 'err');
+      else toast([tr('已請 Claude 歸檔並準備交接'), tr('寫好開場白後會自動開新對話串')], 'info');
       refreshLabel();
       return;
     }
@@ -2049,52 +2324,52 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
     let step = '';
     let oldRenamed = false;
     let prevDraft = ''; // 新對話輸入框原本的內容（貼上前清掉的）
-    const draftLines = () => (prevDraft ? [`輸入框原本有內容（${prevDraft.length} 字），已先清掉再貼上`] : []);
+    const draftLines = () => (prevDraft ? [tr('輸入框原本有內容（{n} 字），已先清掉再貼上', { n: prevDraft.length })] : []);
     // 按鈕是使用者點的，navigator.clipboard.writeText 才不會被擋
-    const draftActions = () => (prevDraft ? [['複製原本的輸入內容', (b) => {
-      navigator.clipboard.writeText(prevDraft).then(() => { b.textContent = '已複製'; }, (e) => { b.textContent = '複製失敗'; log('複製失敗', e); });
+    const draftActions = () => (prevDraft ? [[tr('複製原本的輸入內容'), (b) => {
+      navigator.clipboard.writeText(prevDraft).then(() => { b.textContent = tr('已複製'); }, (e) => { b.textContent = tr('複製失敗'); log(tr('複製失敗'), e); });
     }]] : []);
     try {
-      step = '1/4 舊對話串改名';
+      step = tr('1/4 舊對話串改名');
       toast([step, info.oldName]);
       await renameCurrent(info.oldName);
       oldRenamed = info.oldName !== current;
-      log('舊對話串改名完成：', info.oldName);
+      log(tr('舊對話串改名完成：'), info.oldName);
 
-      step = '2/4 前往 Project';
+      step = tr('2/4 前往 Project');
       toast([step, info.project]);
       const oldPath = location.pathname;
       getProjectLink().click();
       await waitFor(() => location.pathname.startsWith('/project/') && document.querySelector(SEL.chatInput), 15000, 'Project 頁面');
 
-      step = '3/4 貼上交接文字並送出';
+      step = tr('3/4 貼上交接文字並送出');
       toast([step]);
       const filled = await fillComposer(text);
       prevDraft = filled.prevDraft;
       await send(filled.ed);
       await waitFor(() => CHAT_PATH_RE.test(location.pathname) && location.pathname !== oldPath, WAIT_NEW_CHAT_MS, '新對話建立');
-      log('新對話：', location.pathname);
+      log(tr('新對話：'), location.pathname);
 
-      step = '4/4 新對話串改名';
+      step = tr('4/4 新對話串改名');
       await waitFor(getTitleBtn, 15000, '新對話的標題');
-      await waitTitleSettled((s) => toast([step, `等 Claude 自動取好標題…（${s} 秒）`]));
+      await waitTitleSettled((s) => toast([step, tr('等 Claude 自動取好標題…（{n} 秒）', { n: s })]));
       await renameCurrent(info.newName);
       await sleep(RECHECK_AFTER_RENAME_MS);
       if (getTitle() !== info.newName) {
-        log('名稱被蓋掉，再改一次：', getTitle());
+        log(tr('名稱被蓋掉，再改一次：'), getTitle());
         await renameCurrent(info.newName);
       }
-      toast(['交接完成', `舊：${info.oldName}`, `新：${info.newName}`, ...draftLines()], 'ok', draftActions());
+      toast([tr('交接完成'), tr('舊：{name}', { name: info.oldName }), tr('新：{name}', { name: info.newName }), ...draftLines()], 'ok', draftActions());
     } catch (e) {
-      log('失敗於', step, e);
+      log(tr('失敗於'), step, e);
       const actions = draftActions();
       if (oldRenamed) {
-        actions.push(['還原舊名稱', () => {
+        actions.push([tr('還原舊名稱'), () => {
           try { sessionStorage.setItem(RESTORE_KEY, JSON.stringify({ url: oldUrl, name: current, ts: Date.now() })); } catch (_) {}
           location.href = oldUrl;
         }]);
       }
-      toast([`卡在「${step}」`, String(e && e.message ? e.message : e), oldRenamed ? `舊對話串已改成「${info.oldName}」` : '舊對話串沒有被改動', ...draftLines()], 'err', actions);
+      toast([tr('卡在「{step}」', { step }), String(e && e.message ? e.message : e), oldRenamed ? tr('舊對話串已改成「{name}」', { name: info.oldName }) : tr('舊對話串沒有被改動'), ...draftLines()], 'err', actions);
     } finally {
       running = false; refreshLabel();
     }
@@ -2113,14 +2388,14 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
     try {
       await waitFor(getTitleBtn, 15000, '標題');
       await renameCurrent(r.name);
-      toast(['已還原舊名稱', r.name], 'ok');
+      toast([tr('已還原舊名稱'), r.name], 'ok');
     } catch (e) {
-      toast(['還原失敗', String(e.message || e), `請手動改回「${r.name}」`], 'err');
+      toast([tr('還原失敗'), String(e.message || e), tr('請手動改回「{name}」', { name: r.name })], 'err');
     }
   }
 
   // ---------- 掛按鈕 ----------
-  // 外觀從網站自己的標題按鈕複製（03 號第⑨節），深淺色、hover 跟著網站走。
+  // 外觀從網站自己的標題按鈕複製，深淺色、hover 跟著網站走。
   function ensureButton() {
     const split = getSplit();
     if (!split || !CHAT_PATH_RE.test(location.pathname)) return;
@@ -2128,7 +2403,7 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
     const more = TOOLS.hdr().more;
     if (!tb || !more) return;
     // v0.14.0：已經掛上也要每次擺正位置。claude.ai 重畫頁首時會把 ⋯ 重新插到我們的按鈕後面，
-    // 實測出現「標題 → 交接 → ⋯ → 用量」（2026-12-10 使用者 Console）；舊版有了就 return，錯了就一直錯。
+    // 實測出現「標題 → 交接 → ⋯ → 用量」（2026-12-10）；舊版有了就 return，錯了就一直錯。
     const had = split.querySelector('.cho-btn');
     if (had) { placeBtn(had, more); return; }
     // v0.14.1：自己新建，不再 cloneNode 標題按鈕。複製會連標題按鈕身上的屬性與內層結構一起帶過來，
@@ -2136,26 +2411,26 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'cho-btn';
-    b.setAttribute('aria-label', '交接對話串');
-    b.title = HO_TIP.normal; // v0.14.2：提示依狀態換（refreshLabel）；舊的「剪貼簿」是 v0.3.0 前的做法
-    b.textContent = '交接';
+    b.setAttribute('aria-label', tr('交接對話串'));
+    b.title = HO_TIP().normal; // v0.14.2：提示依狀態換（refreshLabel）；舊的「剪貼簿」是 v0.3.0 前的做法
+    b.textContent = tr('交接');
     // v0.15.0：外觀全部由 UI_CSS 的 .ccm-pill／.ccm-raised 決定（跟用量標籤同一個元件），這裡只量高度
     paintBtn(b);
     const mh = more.getBoundingClientRect().height;
     if (mh) b.style.height = Math.round(mh) + 'px'; // 跟 ⌄ 同高
     b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); onHandoverClick(); }, true);
     b.dataset.ready = '';
-    // 用量標籤（browser-tools/claude-context-meter 的 .ccm-meter）也掛在 ⌄ 後面，順序固定為 ⌄ → 用量 → 交接；
+    // 用量標籤（.ccm-meter）也掛在 ⌄ 後面，順序固定為 ⌄ → 用量 → 交接；
     // 兩支腳本各自補插時才不會互換位置。
     placeBtn(b, more);
   }
   // 順序固定 ⋯ → 用量 → 交接：用量標籤緊接在 ⋯ 後面時排在它後面，否則排在 ⋯ 後面（用量那邊自己會擺回 ⋯ 正後方）
-  const HO_TIP = {
-    normal: '請 Claude 歸檔並寫交接，寫好後自動開同一個 Project 的新對話串',
-    waiting: '已請 Claude 準備交接，寫好〔交接就緒〕後會自動開新對話串',
-    ready: '用 Claude 寫好的開場白開同一個 Project 的新對話串',
-    running: '正在開新對話串',
-  };
+  const HO_TIP = () => ({
+    normal: tr('請 Claude 歸檔並寫交接，寫好後自動開同一個 Project 的新對話串'),
+    waiting: tr('已請 Claude 準備交接，寫好〔交接就緒〕後會自動開新對話串'),
+    ready: tr('用 Claude 寫好的開場白開同一個 Project 的新對話串'),
+    running: tr('正在開新對話串'),
+  });
   function placeBtn(b, more) {
     const meter = more.nextElementSibling;
     const anchor = meter && meter !== b && meter.classList.contains('ccm-meter') ? meter : more;
@@ -2170,7 +2445,7 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
   let syncTimer = null;
   const sync = () => {
     if (syncTimer) return; // 節流：計時器已在倒數就不重設
-    syncTimer = setTimeout(() => { syncTimer = null; try { ensureButton(); } catch (e) { log('掛按鈕失敗', e); } }, SYNC_THROTTLE_MS);
+    syncTimer = setTimeout(() => { syncTimer = null; try { ensureButton(); } catch (e) { log(tr('掛按鈕失敗'), e); } }, SYNC_THROTTLE_MS);
   };
   new MutationObserver(sync).observe(document.documentElement, { childList: true, subtree: true });
   sync();
@@ -2187,9 +2462,10 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
     const M = TOOLS.meter, ready = !!(M && M.state.handoffText);
     const waiting = !!(M && M.isWaiting());
     const sug = !!(M && M.state.last && (M.state.last.switchWorth || M.state.last.over)); // Claude 寫了〔建議交接〕（v0.4.0）
-    // v0.15.1：照 03 第㉒節「字放不下就改短」，狀態文字都在 4 個字以內，按鈕固定寬（--ccm-pill-w）
-    const label = running ? '交接中…' : ready ? '可交接' : waiting ? '準備中…' : sug ? '建議交接' : '交接';
-    const tip = running ? HO_TIP.running : ready ? HO_TIP.ready : waiting ? HO_TIP.waiting : HO_TIP.normal;
+    // v0.15.1：字放不下就改短，狀態文字都在 4 個字以內，按鈕固定寬（--ccm-pill-w）
+    const label = running ? tr('交接中…') : ready ? tr('可交接') : waiting ? tr('準備中…') : sug ? tr('建議交接') : tr('交接');
+    const tips = HO_TIP(), tip = running ? tips.running : ready ? tips.ready : waiting ? tips.waiting : tips.normal;
+    const aria = tr('交接對話串'); if (b.getAttribute('aria-label') !== aria) { b.setAttribute('aria-label', aria); paintBtn(b); } // 換語言
     if (b.title !== tip) b.title = tip;
     const spans = [...b.querySelectorAll('span')].filter((x) => !x.children.length && x.textContent.trim());
     const tgt = spans.length ? spans[spans.length - 1] : b;
@@ -2203,10 +2479,10 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
   setInterval(refreshLabel, 500);
   TOOLS.handover = { run: (text, o) => onHandoverClick(text, o) };
   PAGE.__cho = { VERSION, computeNames, run: (t, o) => onHandoverClick(t, o), rename: renameCurrent }; // run、rename：測試用
-  log(`v${VERSION} 已載入`);
+  log(`v${VERSION} ` + tr('已載入'));
     });
 
-    // ════════ 模組五：額度冷卻翻頁鐘（原 bgtsai/browser-tools cooldown-flipclock v1.21.3，v0.7.0 併入）════════
+    // ════════ 模組五：額度冷卻翻頁鐘（v0.7.0 併入）════════
     // 合併前跑在 Tampermonkey 沙盒（@grant unsafeWindow＋GM_ 存主題、GM_ 選單）；合併後跟其他模組一樣 @grant none：
     // 主題改存 localStorage「ccm:cfc:theme」，選單改成用量面板的〔開啟倒數〕。偵測照舊：額度提示元素＋用量端點的 resets_at。
     whenReady(function () {
@@ -2998,11 +3274,11 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
     }
 
     function ensureReopenBtn() {
-      if (reopenBtn) return reopenBtn;
+      if (reopenBtn) { reopenBtn.setAttribute("aria-label", tr("開啟額度冷卻倒數畫面")); return reopenBtn; }
       reopenBtn = document.createElement("button");
       reopenBtn.id = "cfc-reopen";
       reopenBtn.innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5l3 2"/></svg>';
-      reopenBtn.setAttribute("aria-label", "開啟額度冷卻倒數畫面");
+      reopenBtn.setAttribute("aria-label", tr("開啟額度冷卻倒數畫面"));
       reopenBtn.addEventListener("click", () => {
         if (lastEpoch != null && lastEpoch - Date.now() / 1000 > 0) {
           show(lastEpoch, lastIsPreview); // 有進行中的倒數，沿用原本目標時間跟模式，不重新計算
@@ -3046,7 +3322,7 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
 
       const title = document.createElement("div");
       title.className = "cfc-title";
-      title.textContent = isPreview ? "距離本輪額度重置時間還剩餘" : "額度已用盡，等待恢復中";
+      title.textContent = isPreview ? tr("距離本輪額度重置時間還剩餘") : tr("額度已用盡，等待恢復中");
       overlayEl.appendChild(title);
 
       const clockEl = document.createElement("div");
@@ -3058,13 +3334,13 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
       // align-items:center 自動置中，不需要另外用 JS 量測寬度去手動置中。
       const resetTimeEl = document.createElement("div");
       resetTimeEl.className = "cfc-title cfc-reset-time";
-      resetTimeEl.textContent = "額度重計時間 " + formatResetTime(epochSeconds);
+      resetTimeEl.textContent = tr("額度重計時間 ") + formatResetTime(epochSeconds);
       overlayEl.appendChild(resetTimeEl);
 
       // 主題切換膠囊：日／月圖示，點擊切換深色／淺色，選擇會持久記住
       const themeToggle = document.createElement("button");
       themeToggle.className = "cfc-theme-toggle";
-      themeToggle.setAttribute("aria-label", "切換深色／淺色主題");
+      themeToggle.setAttribute("aria-label", tr("切換深色／淺色主題"));
       themeToggle.innerHTML =
         '<span class="cfc-theme-toggle-ghost">' +
         '<svg class="cfc-theme-toggle-icon-sun" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4.5"/><path d="M12 2.5v3M12 18.5v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2.5 12h3M18.5 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>' +
@@ -3083,7 +3359,7 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
       const closeBtn = document.createElement("button");
       closeBtn.className = "cfc-close";
       closeBtn.textContent = "\u2715"; // ✕
-      closeBtn.setAttribute("aria-label", "關閉");
+      closeBtn.setAttribute("aria-label", tr("關閉"));
       closeBtn.addEventListener("click", close);
       overlayEl.appendChild(closeBtn);
 
@@ -3093,7 +3369,7 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
       const FlipDown = window.__CFC_FlipDown;
       flipdownInstance = new FlipDown(epochSeconds, "cfc-flipdown", {
         theme: "dark", // 我們的 CSS 已覆蓋配色，這裡只是滿足函式庫必填參數
-        headings: ["天", "時", "分", "秒"],
+        headings: [tr("天"), tr("時"), tr("分"), tr("秒")],
       }).start();
       flipdownInstance.ifEnded(() => {
         setTimeout(() => close(), 5000); // 倒數歸零＝額度已恢復，延遲 5 秒讓使用者看到 00:00:00 再自動關閉
@@ -3126,7 +3402,8 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
     // 格式化重置時間：YYYY年M月D日 星期X HH:MM，用瀏覽器本地時區（跟倒數計時本身用的時間基準一致）
     function formatResetTime(epochSeconds) {
       const d = new Date(epochSeconds * 1000);
-      const weekdays = ["日", "一", "二", "三", "四", "五", "六"];
+      if (TOOLS.lang() === "en") return d.toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    const weekdays = ["日", "一", "二", "三", "四", "五", "六"];
       const pad2 = (n) => String(n).padStart(2, "0");
       return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 星期${weekdays[d.getDay()]} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
     }
@@ -3166,7 +3443,7 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
         // 的外緣到外緣高度，要再扣掉半顆圓點的半徑，才會是「圓心」而不是「外緣」的位置。
         halfGap = Math.max(dotSize * 0.6, Math.round((ascent + descent) / 2 - dotSize / 2));
       } catch (e) {
-        console.warn("[Claude額度冷卻翻頁鐘] 量測冒號字型失敗，改用保底預設值:", e);
+        console.warn(tr("[Claude額度冷卻翻頁鐘] 量測冒號字型失敗，改用保底預設值:"), e);
         dotSize = Math.round(fontSizePx * 0.09);
         halfGap = Math.round(fontSizePx * 0.16);
       }
@@ -3273,7 +3550,7 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
         }
         if (windows.five_hour || windows.seven_day) return windows;
       } catch (e) {
-        console.warn("[Claude額度冷卻翻頁鐘] 查詢用量失敗:", url, e);
+        console.warn(tr("[Claude額度冷卻翻頁鐘] 查詢用量失敗:"), url, e);
       }
     }
     return null;
@@ -3325,7 +3602,7 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
       saveReset(epoch);
       CFC.show(epoch, false);
     } else {
-      console.warn("[Claude額度冷卻翻頁鐘] 偵測到額度用完，但取不到 resets_at，未顯示倒數畫面");
+      console.warn(tr("[Claude額度冷卻翻頁鐘] 偵測到額度用完，但取不到 resets_at，未顯示倒數畫面"));
     }
   }
 
@@ -3346,7 +3623,7 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
   async function manualCheckAndShow() {
     const windows = await fetchWindowsData();
     if (!windows) {
-      return "查不到用量資料：還沒抓到組織編號，等對話載入完再按一次"; // 合併後不跳 alert（會卡住頁面），改寫在面板上
+      return tr("查不到用量資料：還沒抓到組織編號，等對話載入完再按一次"); // 合併後不跳 alert（會卡住頁面），改寫在面板上
     }
     const fh = windows.five_hour;
     const sd = windows.seven_day;
@@ -3355,7 +3632,7 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
     const looksBlocked = fhExhausted || sdExhausted;
     const epoch = looksBlocked ? pickBlockedEpoch(windows) : pickPreviewEpoch(windows);
     if (epoch == null) {
-      return "查得到用量資料，但沒有重置時間";
+      return tr("查得到用量資料，但沒有重置時間");
     }
     limitActive = looksBlocked; // 合併前一律設 true：預覽時也被當成「擋住」，補送會以為還在冷卻
     if (looksBlocked) saveReset(epoch);
@@ -3393,7 +3670,7 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
     markBlocked: () => { if (!limitActive) handleLimitDetected(); },
     open: manualCheckAndShow,
   };
-  console.log("[ClaudeChatTools] 額度冷卻翻頁鐘已載入（測試：__cfcTest(秒數)）");
+  console.log(tr("[ClaudeChatTools] 額度冷卻翻頁鐘已載入（測試：__cfcTest(秒數)）"));
     });
 
     // ════════ 模組四：自動允許授權（面板開關，預設關）════════
@@ -3431,13 +3708,13 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
             }
             const name = label(pick);
             let how = '';
-            try { keys(pick); } catch (e) { console.log('[ClaudeChatTools] 自動允許失敗', e); }
+            try { keys(pick); } catch (e) { console.log(tr('[ClaudeChatTools] 自動允許失敗'), e); }
             await wait(600);
-            if (gone(box, pick)) how = '快捷鍵';
+            if (gone(box, pick)) how = tr('快捷鍵');
             const key = 'allowlog:' + cm[1], logs = M.load(key, []);
             const d = new Date(), hm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
-            logs.push({ time: hm, what: name + '（' + (how || '代按失敗') + '）：' + what.slice(0, 40) }); M.save(key, logs.slice(-50));
-            console.log('[ClaudeChatTools] 自動允許：', name, how || '代按失敗（卡片沒有消失）', what);
+            logs.push({ time: hm, what: name + tr('（{how}）：', { how: how || tr('代按失敗') }) + what.slice(0, 40) }); M.save(key, logs.slice(-50));
+            console.log(tr('[ClaudeChatTools] 自動允許：'), name, how || tr('代按失敗（卡片沒有消失）'), what);
         }
         function scan() {
             const M = TOOLS.meter; if (!M || !M.opts().autoAllow) return;
@@ -3467,7 +3744,7 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
             }
         }
         let tm = null;
-        setInterval(() => { try { scan(); } catch (e) { console.log('[ClaudeChatTools] 自動允許失敗', e); } }, 3000); // v0.9.0：恢復自動觸發時，暫停期間出現、還停著的授權卡要接著按（DOM 沒變就不會觸發下面的監看）
-        new MutationObserver(() => { if (tm) return; tm = setTimeout(() => { tm = null; try { scan(); } catch (e) { console.log('[ClaudeChatTools] 自動允許失敗', e); } }, 300); }).observe(document.body, { childList: true, subtree: true });
+        setInterval(() => { try { scan(); } catch (e) { console.log(tr('[ClaudeChatTools] 自動允許失敗'), e); } }, 3000); // v0.9.0：恢復自動觸發時，暫停期間出現、還停著的授權卡要接著按（DOM 沒變就不會觸發下面的監看）
+        new MutationObserver(() => { if (tm) return; tm = setTimeout(() => { tm = null; try { scan(); } catch (e) { console.log(tr('[ClaudeChatTools] 自動允許失敗'), e); } }, 300); }).observe(document.body, { childList: true, subtree: true });
     });
 })();

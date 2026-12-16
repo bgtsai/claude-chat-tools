@@ -1,6 +1,8 @@
 // ==UserScript==
 // @name         Claude 對話工具【除錯用】
-// @version      4.0.0.1
+// @name:en      Claude Chat Tools【除錯用】
+// @name:zh-TW   Claude 對話工具【除錯用】
+// @version      4.0.0.2
 // @updateURL    https://github.com/bgtsai/claude-chat-tools/raw/refs/heads/dev/ClaudeChatTools.debug.user.js
 // @downloadURL  https://github.com/bgtsai/claude-chat-tools/raw/refs/heads/dev/ClaudeChatTools.debug.user.js
 // @description  平常待命，不影響正式版。啟動後執行 dev 分支上的最新版，正式版自動讓位。
@@ -20,7 +22,7 @@
 // @connect      raw.githubusercontent.com
 // ==/UserScript==
 
-// -- Debug shell v4.0.0.1 (generated, do not edit) --
+// -- Debug shell v4.0.0.2 (generated, do not edit) --
 // Idle by default: no network, nothing on the page, the released script runs as usual.
 // Once started it takes over and the released script steps aside. Websites themselves have no way to start it.
 // While debugging it runs the last saved dev version, fetches the newest one, and reloads once if the content changed.
@@ -104,7 +106,7 @@ function __runPayloadInPage(code, policyMessage, self, blockedText) {
     };
     const started = readStarted();
     const active = !!started && !atControl && (started.by === 'menu' || !strictHere);
-    const state = { name: SCRIPT_NAME, shell: '4.0.0.1', active, mode: STRICT_EVERYWHERE ? 'strict' : 'normal', version: null, hash: null, status: active ? 'checking' : 'standby', error: null };
+    const state = { name: SCRIPT_NAME, shell: '4.0.0.2', active, mode: STRICT_EVERYWHERE ? 'strict' : 'normal', version: null, hash: null, status: active ? 'checking' : 'standby', error: null };
 
     // FNV-1a, 32 bit, same as build_shell.js --hash: proves that what runs is what was pushed
     function hashOf(text) {
