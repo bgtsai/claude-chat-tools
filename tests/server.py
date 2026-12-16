@@ -1,7 +1,8 @@
 # 夾具伺服器：模擬 claude.ai 的對話頁、工作階段 GET、對話樹（每次請求重讀狀態）
 import http.server, socketserver, json, threading
 ORG='11111111-2222-3333-4444-555555555555'
-MODE={'tree':'calib'}  # calib：有 /context 校正點；nocalib：沒有
+MODE={'tree':'calib','lang':'zh-TW'}  # lang：頁面的 <html lang>，GET /lang/<值> 切換（/lang/ 清空）
+#  # calib：有 /context 校正點；nocalib：沒有
 CTX='## Context Usage\n\n**Model:** x  \n**Tokens:** 404.4k / 1m (40%)\n\n| Category | Tokens | Percentage |\n|---|---|---|\n| Messages | 269.5k | 26.9% |\n'
 def tree(cid):
     if MODE.get('custom'): return json.loads(MODE['custom'])
@@ -38,6 +39,7 @@ class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         p=self.path
         if p.startswith('/mode/'):MODE['tree']=p[6:];MODE['custom']=None;MODE['sess']=None;MODE['slist']=None;self._s(b'ok','text/plain')
+        elif p.startswith('/lang/'):MODE['lang']=p[6:];self._s(b'ok','text/plain')
         elif p.startswith('/chat/') and 'nosess=1' in p:self._s(PAGE.replace('.then(()=>fetch("/v1/code/sessions/cse_TEST?omit_bound_device=true"))','').encode(),'text/html')   # v0.10.5：改版後頁面不 GET 工作階段
         elif p.startswith('/chat/') and 'hdr=ren' in p:self._s((PAGE2+REN).encode(),'text/html')   # v0.10.7：點標題變成沒有 testid 的輸入框
         elif p.startswith('/chat/'):self._s((PAGE3 if 'hdr=banner' in p else PAGE2 if 'hdr=new' in p else PAGE).encode(),'text/html')
@@ -56,6 +58,7 @@ class H(http.server.BaseHTTPRequestHandler):
         else: MODE['custom']=body or None
         self._s(b'ok','text/plain')
     def _s(self,b,ct):
+        b=b.replace(b'<html>',('<html lang="%s">'%MODE['lang']).encode(),1)
         self.send_response(200);self.send_header('content-type',ct);self.send_header('content-length',str(len(b)));self.end_headers();self.wfile.write(b)
 class S(socketserver.ThreadingMixIn,http.server.HTTPServer):daemon_threads=True;allow_reuse_address=True
 S(('127.0.0.1',8767),H).serve_forever()

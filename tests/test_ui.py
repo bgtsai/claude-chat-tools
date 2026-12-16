@@ -1,4 +1,4 @@
-# v0.3.0 介面：詳細面板、〔校正〕停用、底部燈帶顏色與優先序。用法：python3 test_ui.py ../ClaudeContextMeter.user.js
+# v0.3.0 介面：詳細面板、〔校正〕停用、底部燈帶顏色與優先序。用法：python3 test_ui.py ../ClaudeChatTools.user.js
 import sys
 from playwright.sync_api import sync_playwright
 SRC=open(sys.argv[1],encoding='utf-8').read();CID='aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';BASE='http://127.0.0.1:8767'

@@ -66,7 +66,7 @@ with sync_playwright() as p:
     pg=go(b,T(*HEAD,('human','做')),"localStorage.setItem('ccm:pend:%s',JSON.stringify({text:'〔自動〕x',who:'x',after:'zz',t:1,next:Date.now()+9e6}));"%CID);resume(pg)
     chk('有待補送時交給補送',sent(pg)==[],sent(pg));pg.context.close()
     # 強制換串：讀剪貼簿 → 跳交接確認框
-    op='讀完 01 之後：接續 Z。'
+    op='讀完之後：接續 Z。'
     PROJ="document.addEventListener('DOMContentLoaded',()=>{const a=document.createElement('a');a.href='/project/p1';a.textContent='小程式集合';document.querySelector('[data-testid=chat-header]').prepend(a)});"
     pg=go(b,T(*HEAD,('assistant','好')),"Object.defineProperty(navigator,'clipboard',{value:{readText:async()=>%s}});"%json.dumps(op+'\n')+PROJ)
     pg.evaluate('window.__ccmForce()');pg.wait_for_timeout(1000)

@@ -47,7 +47,7 @@ with sync_playwright() as p:
     b,pg=page(p,name,t0);pg.wait_for_timeout(3500);poke(pg)
     s=sent(pg);chk('/context 逾時照送',len(s)==2 and '（校正失敗，用估算）' in s[1],s);b.close()
     # 交接就緒
-    op='讀完 01 之後：接續 X。'
+    op='讀完之後：接續 X。'
     rdy=lambda n:'寫好了。\n〔交接就緒〕開場白 %d 字\n```\n%s\n```'%(n,op)
     b,pg=page(p,name,base(('assistant',rdy(len(op)))),opt={'autoHandoff':True},pre="localStorage.setItem('ccm:await:%s','1')"%CID)
     chk('自動交接有啟動',pg.evaluate("!!document.querySelector('.cho-toast')&&document.querySelector('.cho-toast').innerText.includes('自動交接沒有執行')"));b.close()
@@ -130,7 +130,7 @@ with sync_playwright() as p:
     b,pg=page(p,name,lo(39));chk('工具呼叫 39 次不送',sent(pg)==[],sent(pg));b.close()
     b,pg=page(p,name,hi(('assistant',SUG)),opt={'autoHandoff':True,'onStop':'archive'})
     chk('停下來時不是歸檔交接：開關算關',sent(pg)==[],sent(pg));b.close()
-    op2='讀完 01 之後：接續 Y。'
+    op2='讀完之後：接續 Y。'
     b,pg=page(p,name,base(('assistant','寫好了。\n〔交接就緒〕開場白 %d 字\n```\n%s\n```'%(len(op2),op2))),pre="localStorage.setItem('ccm:await:%s','\"suggest\"')"%CID)
     chk('suggest 請求後〔交接就緒〕接著開新串',pg.evaluate("!!document.querySelector('.cho-toast')&&document.querySelector('.cho-toast').innerText.includes('自動交接沒有執行')"));b.close()
     # 面板

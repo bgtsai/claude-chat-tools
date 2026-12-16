@@ -1,4 +1,4 @@
-# v0.4.0 送出時附用量標記。用法：python3 test_tag.py ../ClaudeContextMeter.user.js
+# v0.4.0 送出時附用量標記。用法：python3 test_tag.py ../ClaudeChatTools.user.js
 import sys,re
 from playwright.sync_api import sync_playwright
 SRC=open(sys.argv[1],encoding='utf-8').read();CID='aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';BASE='http://127.0.0.1:8767'
