@@ -3,7 +3,7 @@
 // @name:en      Claude Chat Tools
 // @name:zh-TW   Claude 對話工具
 // @namespace    https://github.com/bgtsai/claude-chat-tools
-// @version      0.17.0
+// @version      0.19.1
 // @description  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）
 // @description:en  Tools for claude.ai: context usage in the header, a grid view of /context, automatic handoff to a new chat, and a countdown until your usage limit resets
 // @description:zh-TW  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）
@@ -11,7 +11,11 @@
 // @match        https://claude.ai/*
 // @grant        GM_registerMenuCommand
 // @grant        GM_unregisterMenuCommand
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_xmlhttpRequest
 // @grant        unsafeWindow
+// @connect      api.github.com
 // @run-at       document-start
 // @homepageURL  https://github.com/bgtsai/claude-chat-tools
 // @downloadURL  https://raw.githubusercontent.com/bgtsai/claude-chat-tools/main/ClaudeChatTools.user.js
@@ -42,7 +46,7 @@
         return true;
     })()) return;
 
-    const TOOLS_VERSION = '0.17.0';
+    const TOOLS_VERSION = '0.19.1';
     const TOOLS = {}; // 模組之間的介面：handover.run（交接模組）、meter（用量模組的 state 與設定）
     // ════════ 介面語言（v0.17.0）════════
     // 程式裡照常寫中文，用 tr('中文') 包起來；EN 是唯一的英文對照表，{n} 這類是要填的值。少了翻譯就顯示中文，tests/test_i18n.js 會擋下來。
@@ -118,6 +122,10 @@
         '已到停止門檻，該歸檔交接了': 'Stop threshold reached: time to save and hand off',
         'Claude 建議換串': 'Claude suggests a new chat',
         '自動觸發已暫停': 'Automation is paused',
+        '待命': 'Standby',
+        '由 {b} 自動動作，這邊待命': '{b} is in charge, standing by here',
+        '最後一則是從 {b} 送的，那邊暫停中，這邊不接手': 'The last message came from {b}, which is paused, so nothing runs here',
+        '最後一則是從 {b} 送的，由那邊自動動作；{n} 分鐘沒動才由這邊接手': 'The last message came from {b}, so it runs the automation; this browser takes over after {n} idle minutes',
         '不自動（超過 {n} 天）': 'No automation (older than {n} days)',
         '・': ' · ',
         '點一下看詳細資料': 'Click for details',
@@ -281,6 +289,35 @@
         '（{how}）：': ' ({how}): ',
         '代按失敗': 'failed',
         '[ClaudeChatTools] 自動允許：': '[ClaudeChatTools] Auto-allow:',
+        '[ClaudeChatTools] 設定同步失敗：': '[ClaudeChatTools] Settings sync failed:',
+        '權杖無效或已過期': 'The token is invalid or expired',
+        '權杖不能寫入這個 repo，Contents 要選 Read and write': 'The token can\'t write to this repo. Set Contents to Read and write',
+        '找不到 repo，或權杖沒有開放這個 repo': 'Can\'t find the repo, or the token doesn\'t include it',
+        '這個 repo 是公開的，請改用私人的': 'This repo is public. Use a private one',
+        'repo 裡的同步檔看不懂，沒有覆寫': 'Can\'t read the sync file in the repo. It was not overwritten',
+        '資料是較新版寫的，請先更新這個瀏覽器的腳本': 'The data was written by a newer version. Update the script in this browser',
+        '連不上 GitHub，會自動再試': 'Can\'t reach GitHub. It will retry',
+        'GitHub 暫時有問題，會自動再試': 'GitHub has a problem. It will retry',
+        'GitHub 要求晚一點再連，會自動再試': 'GitHub asked to wait. It will retry',
+        '別的瀏覽器正在寫入，會自動再試': 'Another browser is writing. It will retry',
+        '同步失敗：{e}': 'Sync failed: {e}',
+        '設定同步': 'Settings sync',
+        '同步失敗': 'failed',
+        '已同步 {t}': 'synced {t}',
+        '門檻、停下來時、自動交接、語言、暫停會跟其他瀏覽器一致；自動允許授權不同步': 'Keeps the threshold, when stopping, auto handoff, language and pause the same in your other browsers. Auto-allow is not synced',
+        '立即同步': 'Sync now',
+        '停止同步': 'Stop',
+        '帳號/私人 repo 名稱': 'owner/private-repo',
+        'GitHub 權杖（Contents 讀寫）': 'GitHub token (Contents read and write)',
+        '產生權杖': 'Create a token',
+        '讓你的每個瀏覽器用同一套設定。設定存在你自己的 GitHub 私人 repo，不會傳給腳本作者或其他人。不設定也能正常使用。': 'Use the same settings in all your browsers. They are stored in your own private GitHub repo and never sent to the script author or anyone else. The script works fine without this.',
+        '建立私人 repo': 'Create a private repo',
+        '：名稱和「私人」已填好，按建立': ': the name and Private are already filled in, just create it',
+        '：在 Repository access 選「Only select repositories」，再選剛才的 repo，產生後複製': ': under Repository access, pick Only select repositories and choose that repo, then generate and copy it',
+        '把 repo 名稱和權杖填在下面，按連線。其他瀏覽器填同一組': 'Enter the repo name and the token below and press Connect. Use the same ones in your other browsers',
+        '連線中': 'Wait…',
+        '連線': 'Connect',
+        '請填 repo 與權杖': 'Enter the repo and the token',
         '代按失敗（卡片沒有消失）': 'failed (the card is still there)',
     };
     const tr = (zh, v) => {
@@ -331,12 +368,13 @@
         RULES_R: 42000,               // R：新對話串要讀的規則
         HANDOFF_H: 5000,              // H：交接內容
         WORK_W: 40000,                // W：新對話串要重讀的工作資料
-        K_READ: 0.1, K_WRITE: 1.25,   // 快取讀取／寫入相對正常價的比例
+        K_READ: 0.05, K_WRITE: 2,     // 快取讀取／寫入相對正常價的比例（Opus 5.5、快取保留 1 小時；2026-12-16 查官方價，換模型要重查）
         // v0.16.0：實際壓縮點約 64 萬（2026-12-16 伺服器用量 63.3 萬的下一輪就壓縮；可能是 80 萬的 80%），不是先前推論的 78 萬
         WARN_PCT: 0.45,               // 開始提醒的用量（黃）
         HIGH_PCT: 0.50,               // 停止門檻的預設（紅）：64 萬 − 歸檔交接約 10 萬 − 緩衝 4 萬
         COMPACT_MARGIN: 0.13,         // 門檻最高只到「實測最低壓縮點 − 這麼多」
         COMPACT_MAX_TOOLS: 15,        // 壓縮前最後一次讀到用量之後，工具呼叫超過這麼多次的紀錄不拿來定門檻（那一輪可能又長了很多）
+        COMPACT_MAX_GROW: 0.05,       // 壓縮前最後一次讀到用量之後，對話又長了視窗的這麼多以上 → 那個用量遠低於真正的壓縮點，不拿來定門檻（v0.18.1）
         THR_FLOOR: 0.35,              // 自動下調的下限：新對話串一開始就約 25%，再低會一直換串
         WARN_STEP: 0.10,              // 之後每增加多少再提醒一次
         AUTO_CTX: true,               // 自動送 /context 校正
@@ -361,6 +399,7 @@
         RESEND_RETRY_MS: 300000,      // 查了還沒恢復 → 這麼久之後再查
         STALE_DAYS: 14,               // v0.9.0：最後一則超過這麼多天的對話串不自動（使用者定，2026-12-02；翻舊資料用）
         LOCK_MS: 120000,              // v0.9.0：同一串開兩個分頁時，自動送出的鎖多久過期（拿到鎖的分頁被關掉，另一邊要能接手）
+        TAKEOVER_MS: 180000,          // v0.18.0：最後送訊息的是別的瀏覽器時，對話停這麼久沒動才由這邊接手（使用者定，2026-12-16）
         TITLE_WAIT_MS: 20000,         // v0.9.0：讀不到標題時先不自動、最多等這麼久（舊對話載入時標題可能比對話樹晚出現）
         CUT_WINDOW_MS: 300000,        // v0.10.2：送出後這麼久內出現額度用完＝這一輪被切斷（重置後要送「繼續」）
         INPUT_STABLE_MS: 60000,       // v0.9.0：重置後要把輸入框的字送出去，字要這麼久沒變才當作寫好了（使用者定）
@@ -428,6 +467,43 @@
         const v = load('lock:' + cid, null);
         return !!(v && v.tab === TAB);
     }
+    // v0.19.0：自動動作用這個，不直接用 takeLock——搶到鎖之後先抓一次別的瀏覽器改過的設定，剛好在那邊按了暫停就不動
+    async function autoLock(cid) {
+        if (!(await takeLock(cid))) return false;
+        await syncFresh();
+        return !gate();
+    }
+    // ── 0b. 兩個瀏覽器同時開同一串（v0.18.0，使用者定案 2026-12-16）──
+    // 上面的鎖存在 localStorage，只擋得住同一個瀏覽器的分頁；Firefox 與 Chrome 同開一串會各送一次（2026-12-16 在測試環境重現）。
+    // 對話本身是兩邊都讀得到的：看最後一則「有標記」的使用者訊息是哪個瀏覽器送的，只有它自動動作。
+    // 從手機送的沒有標記，往回找；整串都沒有新格式的標記（舊對話）就不限制。〔自動〕訊息也帶標記，所以接手之後就換成這邊負責。
+    const BROWSER = (() => { const u = navigator.userAgent; return /Firefox\//.test(u) ? 'Firefox' : /Edg\//.test(u) ? 'Edge' : /OPR\//.test(u) ? 'Opera' : /Chrome\//.test(u) ? 'Chrome' : /Safari\//.test(u) ? 'Safari' : 'Browser'; })();
+    const TAG_RE = /\[ctx \d+%(?:・[\d.]+萬| · [\d.]+k)(?:(?:・| · )([A-Za-z]+)(?:(?:・| · )(暫停|paused))?)?\]\s*$/;
+    let takeTimer = null;
+    function readOwner(cid, trunk, est) {
+        let br = '', paused = false;
+        for (let i = trunk.length - 1; i >= 0 && !br; i--) {
+            const m = trunk[i].sender === 'human' && textOf(trunk[i]).match(TAG_RE);
+            if (m && m[1]) { br = m[1]; paused = !!m[2]; }
+        }
+        const o = state.own, key = cid + '|' + state.leaf + '|' + est, now = Date.now();
+        state.own = { cid, br, paused, key, t: now, seen: o && o.key === key ? o.seen : now }; // seen：這個分頁第一次看到對話停在這裡的時間
+    }
+    // 這邊還要等多久才能自動動作（毫秒）；0＝可以，Infinity＝不接手（那邊送出時是暫停中）
+    function ownerWait(cid, resetAt) {   // resetAt（秒）：測試用，平常讀翻頁鐘
+        const o = state.own, now = Date.now();
+        if (!o || o.cid !== cid || !o.br || o.br === BROWSER) return 0;
+        if (load('sentAt:' + cid, 0) > o.t) return 0;                        // 剛從這邊送出、還沒重讀對話
+        if ((state.pendManual && state.pendManual.cid === cid) || (state.pendCont && state.pendCont.cid === cid)) return 0; // 這邊已經送了 /context，要把後半段做完
+        if (o.paused) return Infinity;
+        if (state.live === 'running') return CFG.TAKEOVER_MS;                // 還在跑：不算停住
+        const C = TOOLS.cooldown, at = resetAt || (C ? C.resetAt() : 0), rs = at ? at * 1000 + CFG.RESEND_AFTER_RESET_MS : 0;
+        const from = rs && rs <= now ? Math.max(o.seen, rs) : o.seen;        // 額度剛重置時從重置起算，不然兩邊會同時補送
+        return Math.max(0, from + CFG.TAKEOVER_MS - now);
+    }
+    const otherBrowser = cid => ownerWait(cid) > 0;
+    TOOLS.meter.otherBrowser = otherBrowser;
+    PAGE.__ccmOwnerWait = ownerWait; // 測試用
     TOOLS.meter.gate = gate; TOOLS.meter.isOld = isOldTitle; TOOLS.meter.otherHolds = otherHolds; TOOLS.meter.takeLock = takeLock;
 
     // 暫停開關：Tampermonkey 選單（不在對話串頁面也能按）＋面板；狀態存 localStorage，各分頁靠 storage 事件同步
@@ -440,7 +516,7 @@
         try { menuId = GM_registerMenuCommand(isPaused() ? tr('恢復自動觸發（目前暫停中）') : tr('暫停自動觸發'), () => setPaused(!isPaused())); } catch (e) { console.log(tr('[ClaudeChatTools] 註冊選單失敗'), e); }
     }
     function setPaused(v) {
-        save('paused', !!v);
+        save('paused', !!v); syncStamp('paused');
         onPausedChange();
     }
     function onPausedChange() {
@@ -620,16 +696,24 @@
         } catch (e) { return null; }
     }
     /** v0.12.0：用伺服器用量記壓縮——比上一次讀到的少掉 30% 以上就算壓縮過（壓縮前最後一次的值記進 compactLog） */
-    function logServerCompaction(cid, trunk, su) {
+    function logServerCompaction(cid, trunk, su, est, k) {
         const prev = load('su:' + cid, null), now = Date.now(), n = toolCallsSince(trunk, -1);
-        if (prev && su.used < prev.used * CFG.COMPACT_DROP) {
+        // v0.18.1：上次那則使用者訊息已經不在這條線上＝使用者回頭編輯或換了分支，用量變少是因為對話變短，不是壓縮
+        const lastHuman = trunk.filter(m => m.sender === 'human').pop();
+        const branched = !!(prev && prev.h && !trunk.some(m => m.uuid === prev.h));
+        // 伺服器偶爾會短暫回一個偏低的數字（2026-12-10 實際發生：41.6% → 26.8%，下一則又是 42%），被當成壓縮就會把門檻壓到 35%。
+        // 所以新紀錄先標 wait、不拿來定門檻；對話往下走之後再讀一次，還是低才算數，彈回去就刪掉
+        const l0 = load('compactLog', []), wi = l0.findIndex(e => e && e.wait && e.cid === cid && trunk.length > e.idx);
+        if (wi >= 0) { if (su.used < l0[wi].before * CFG.COMPACT_DROP) delete l0[wi].wait; else l0.splice(wi, 1); save('compactLog', l0); }
+        if (prev && !branched && su.used < prev.used * CFG.COMPACT_DROP) {
             const log = load('compactLog', []);
-            log.push({ cid, idx: trunk.length, before: prev.used, beforeAt: prev.t, after: su.used, afterAt: now, win: su.max,
+            log.push({ cid, idx: trunk.length, wait: true, before: prev.used, beforeAt: prev.t, after: su.used, afterAt: now, win: su.max,
                 tools: Math.max(0, n - (prev.n || 0)), gap: now - prev.t >= CFG.GAP_RECHECK_MS, src: '伺服器',
+                grow: prev.est >= 0 ? Math.round(Math.max(0, est - prev.est) * k) : undefined, // 讀到 before 之後又長了多少（估算）；before ＋ grow 是壓縮點的上限
                 manual: trunk.slice(-6).some(m => m.sender === 'human' && textOf(m).trim().startsWith('/compact')) });
             save('compactLog', log.slice(-CFG.COMPACT_LOG_MAX));
         }
-        save('su:' + cid, { used: su.used, t: now, n });
+        save('su:' + cid, { used: su.used, t: now, n, est: Math.round(est), h: lastHuman ? lastHuman.uuid : '' });
         const log = load('compactLog', []);
         for (let i = log.length - 1; i >= 0; i--) if (log[i].cid === cid) return log[i];
         return null;
@@ -672,7 +756,7 @@
         const su = await serverUsage(cid);
         const C = su ? su.used : Cest;
         const win = su ? su.max : winEst;
-        const lastCompactAll = su ? logServerCompaction(cid, trunk, su) : lastCompact;
+        const lastCompactAll = su ? logServerCompaction(cid, trunk, su, estNow, k) : lastCompact;
 
         const B = fixed + CFG.RULES_R + CFG.HANDOFF_H + CFG.WORK_W;
         const nStar = C > B ? (CFG.K_WRITE * B) / (CFG.K_READ * (C - B)) : Infinity;
@@ -685,6 +769,7 @@
             calib: calib ? { total: calib.total, messages: calib.messages, idx: calib.idx, ago: trunk.length - 1 - calib.idx } : null,
             compacted: kc.compacted, kSrc: calib ? kc.src : '', lastCompact: lastCompactAll, server: !!su, Cest: Math.round(Cest),
             source: su ? '伺服器實際用量（每輪讀）' : calib ? '此對話串的 /context' : (g ? '其他對話串的校正' : '預設值'), B: Math.round(B), nStar, switchWorth, suggest: sug ? sug.reason : '' };
+        readOwner(cid, trunk, estNow);
         const ci = contInfo(trunk);
         state.last.autoN = autoCount(trunk);
         const lm = trunk[trunk.length - 1], lt = lm && Date.parse(lm.created_at || lm.updated_at || '');
@@ -708,7 +793,15 @@
             if (rm) { const pr = parseReady(t, rm); if (pr.text && state.handoffText !== pr.text) { state.handoffText = pr.text; render(); } }
             return;
         }
-        if (!(await takeLock(cid)) || curCid() !== cid) return;
+        // v0.18.0：別的瀏覽器負責這串 → 等它；時間到會重讀對話，還停在原地才接手
+        const w = ownerWait(cid);
+        if (w) {
+            markSeen(cid, trunk[trunk.length - 1]);
+            clearTimeout(takeTimer);
+            if (w !== Infinity) takeTimer = setTimeout(scheduleRefresh, w + 500);
+            return;
+        }
+        if (!(await autoLock(cid)) || curCid() !== cid) return;
         // v0.12.0：讀得到伺服器實際用量就不用自動送 /context 校正
         if (!autoFlow(cid, trunk, calib) && !(state.last && state.last.server)) maybeAutoContext(cid, trunk, pct, calib);
     }
@@ -812,14 +905,14 @@
         const cid = curCid(); if (!cid || state.autoPending || state.retrying) return;
         const pd = load('pend:' + cid, null); if (!pd) return;
         if (!opts().autoResend) return;
-        if (!state.last || state.last.cid !== cid || gate() || otherHolds(cid)) return; // v0.9.0：暫停、舊對話、超過 14 天、別的分頁在處理 → 不補送（待補送留著，恢復後再送；舊串的由 runAutos 丟掉）
+        if (!state.last || state.last.cid !== cid || gate() || otherHolds(cid) || otherBrowser(cid)) return; // v0.9.0：暫停、舊對話、超過 14 天、別的分頁在處理 → 不補送（待補送留著，恢復後再送；舊串的由 runAutos 丟掉）
         const now = Date.now(), C = TOOLS.cooldown;
         const reset = C ? C.resetAt() : 0;
         if (!force && reset && now < reset * 1000 + CFG.RESEND_AFTER_RESET_MS) return;
         if (!force && pd.next && now < pd.next) return;
         state.retrying = true;
         try {
-            if (!(await takeLock(cid))) return;
+            if (!(await autoLock(cid))) return;
             const ok = C ? await C.canSend() : null;
             if (ok === false || (ok === null && C && C.blocked())) { pd.next = now + CFG.RESEND_RETRY_MS; save('pend:' + cid, pd); render(); return; }
             await refresh();
@@ -862,7 +955,7 @@
         if (!reset || now < reset * 1000 + CFG.RESEND_AFTER_RESET_MS) return;
         if (load('resumed:' + cid, 0) === reset || load('pend:' + cid, null)) return;
         const L = state.last;
-        if (!L || L.cid !== cid || gate() || otherHolds(cid)) return;
+        if (!L || L.cid !== cid || gate() || otherHolds(cid) || otherBrowser(cid)) return;
         if (L.lastAt && L.lastAt > reset * 1000) return;
         const ed = document.querySelector(SEL.input); if (!ed) return;
         const typed = ed.innerText.trim();
@@ -874,7 +967,7 @@
         try {
             const ok = await C.canSend();
             if (ok === false || (ok === null && C.blocked())) return;   // 還沒恢復：下一次輪詢再看
-            if (!(await takeLock(cid)) || curCid() !== cid) return;
+            if (!(await autoLock(cid)) || curCid() !== cid) return;
             if (typed) {
                 // 照使用者自己按送出那樣：點送出鈕，經過用量標記的攔截（加標記後再送）
                 const btn = document.querySelector(SEL.send); if (!btn) { state.err = tr('重置後送出：找不到送出鈕'); render(); return; }
@@ -944,8 +1037,11 @@
     const THR_OPTS = [0.40, 0.45, 0.50, 0.55];   // v0.16.0：實際約 64 萬就壓縮（見 CFG.WARN_PCT 上面的註解）
     // 實測過的壓縮點推出來的門檻上限（沒有可用紀錄＝null）。只認伺服器實際用量、緊接著壓縮的紀錄；
     // 閒置 30 分鐘以上（gap）可能是離開太久才壓縮、使用者自己打 /compact（manual）跟門檻無關，都不算
+    // v0.18.1：before 是「上次讀到的」用量，之後那一輪又長很多時會遠低於真正的壓縮點，所以長太多的不算。
+    // 舊紀錄沒有 grow、分不出真假：只在不會把門檻壓到預設以下時才採用
+    const growOk = e => Number.isFinite(e.grow) ? e.grow / e.win <= CFG.COMPACT_MAX_GROW : e.before / e.win >= CFG.HIGH_PCT + CFG.COMPACT_MARGIN;
     function thrCap() {
-        const at = load('compactLog', []).filter(e => e && e.src === '伺服器' && !e.gap && !e.manual && e.tools <= CFG.COMPACT_MAX_TOOLS && e.before > 0 && e.win > 0).map(e => e.before / e.win);
+        const at = load('compactLog', []).filter(e => e && e.src === '伺服器' && !e.wait && !e.gap && !e.manual && e.tools <= CFG.COMPACT_MAX_TOOLS && e.before > 0 && e.win > 0 && growOk(e)).map(e => e.before / e.win);
         if (!at.length) return null;
         const min = Math.min(...at);
         return { at: min, thr: Math.max(CFG.THR_FLOOR, Math.floor((min - CFG.COMPACT_MARGIN) * 100 + 1e-9) / 100) };
@@ -957,7 +1053,221 @@
         return o;
     };
     function setLang(v) { setOpt('lang', v); updateMenu(); }
-    const setOpt = (k, v) => { const o = load('opt', {}); o[k] = v; save('opt', o); render(); };
+    const setOpt = (k, v) => { const o = load('opt', {}); o[k] = v; save('opt', o); syncStamp(k); render(); };
+
+    // ── 4z. 設定跨瀏覽器同步（v0.19.0，使用者定案 2026-12-16）──
+    // 存在使用者自己的 GitHub 私人 repo 的一個 JSON 檔；沒設定就完全不連線。寫法照 Prompt Popout。
+    // 逐項記修改時間（ccm:optAt）、逐項合併，同一項以後改的為準；時間相同以遠端為準，所有瀏覽器才會看齊。
+    // 只有使用者親手改的那一項才更新時間，自動動作只讀不寫，所以舊值不會蓋掉別處剛改的。
+    // 不同步：權杖、自動允許授權（安全性，各瀏覽器自己開）、每串的進度與鎖、壓縮紀錄。
+    const SYNC = { FILE: 'claude-chat-tools.json', FORMAT: 'claude-chat-tools-sync', VERSION: 1, API: 'https://api.github.com',
+        PUSH_MS: 500,          // 停手多久後上傳（ms）：連按好幾下只傳一次
+        MIN_PULL_MS: 5000,     // 切回分頁時，離上次成功不到這麼久就不再抓（ms）
+        POLL_MS: 30000,        // 定時抓的間隔（ms），每個瀏覽器只由一個分頁做
+        LEASE_MS: 75000,       // 負責定時抓的分頁多久沒動就換人（ms）；背景分頁的計時器最慢約一分鐘一次，要比它長
+        RETRY_MS: 30000,       // 連不上時多久後再試（ms）
+        TIMEOUT_MS: 20000,     // 單一請求逾時（ms）
+        FRESH_WAIT_MS: 6000,   // 自動動作前最多等多久（ms）；抓不到就用本機現有的設定，不擋住自動流程
+        TRIES: 5, CONFLICT_MS: 400 };
+    const SYNC_TRANSIENT = ['network', 'timeout', 'server', 'rate', 'conflict']; // 等一下可能自己會好的錯誤
+    const isBool = v => typeof v === 'boolean';
+    const SYNC_OK = { thr: v => THR_OPTS.includes(v), onStop: v => ['draft', 'archive', 'handoff'].includes(v), autoHandoff: isBool, lang: v => ['auto', 'zh', 'en'].includes(v), paused: isBool };
+    const hasGM = typeof GM_getValue === 'function' && typeof GM_setValue === 'function' && typeof GM_xmlhttpRequest === 'function';
+    // 權杖存 GM 儲存：localStorage 網頁讀得到。不上傳、不寫進 log
+    const syncCfg = () => { const c = hasGM ? GM_getValue('sync', null) : null; return c && c.repo && c.token ? c : null; };
+    const syncStat = () => (hasGM && GM_getValue('syncStatus', null)) || {};
+    const sameCfg = (a, b) => !!a && !!b && a.repo === b.repo && a.token === b.token;
+    const syncErr = (code, wait) => Object.assign(new Error(code), { code, wait });
+    function syncStamp(k) {
+        if (!SYNC_OK[k]) return;
+        const at = load('optAt', {}); at[k] = Math.max(Date.now(), (at[k] || 0) + 1); save('optAt', at);
+        if (!syncCfg()) return;
+        clearTimeout(syncT.push); syncT.push = setTimeout(syncNow, SYNC.PUSH_MS);
+    }
+    const syncT = { push: 0, retry: 0 };
+    function syncLocal() {
+        const o = Object.assign({}, OPT_DEF, load('opt', {})), at = load('optAt', {}), out = {};
+        o.paused = isPaused();
+        for (const k in SYNC_OK) if (SYNC_OK[k](o[k])) out[k] = { v: o[k], at: at[k] || 0 };
+        return out;
+    }
+    // 純函式：遠端在前、保留看不懂的欄位與值（較新版寫的），新舊版本並存才不會互相洗掉
+    function syncMerge(local, remote) {
+        const out = Object.assign({}, remote);
+        for (const k in local) { const R = remote[k]; if (!R || !Number.isFinite(R.at) || local[k].at > R.at) out[k] = local[k]; }
+        return out;
+    }
+    function syncApply(items) {
+        const o = load('opt', {}), at = load('optAt', {}), was = isPaused(); let optCh = false;
+        for (const k in SYNC_OK) {
+            const x = items[k]; if (!x || !Number.isFinite(x.at) || !SYNC_OK[k](x.v)) continue;
+            if (k === 'paused') { if (x.v !== was) save('paused', x.v); }
+            else if (Object.assign({}, OPT_DEF, o)[k] !== x.v) { o[k] = x.v; optCh = true; }
+            at[k] = x.at;
+        }
+        if (JSON.stringify(at) !== JSON.stringify(load('optAt', {}))) save('optAt', at);
+        if (optCh) { save('opt', o); if (state.last) state.last.over = state.last.pct >= opts().thr; updateMenu(); render(); }
+        if (isPaused() !== was) onPausedChange();
+    }
+    // 一律走 GM_xmlhttpRequest：claude.ai 的 CSP 會擋網頁自己的 fetch
+    function ghReq(cfg, method, path, body) {
+        return new Promise((res, rej) => GM_xmlhttpRequest({
+            method, url: SYNC.API + path + (method === 'GET' ? '?t=' + Date.now() : ''), // GET 允許快取 60 秒，網址每次不同才拿得到新的
+            headers: { Authorization: 'Bearer ' + cfg.token, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'Content-Type': 'application/json' },
+            data: body ? JSON.stringify(body) : undefined, anonymous: true, timeout: SYNC.TIMEOUT_MS,
+            onload: res, onerror: () => rej(syncErr('network')), ontimeout: () => rej(syncErr('timeout')), onabort: () => rej(syncErr('network')),
+        }));
+    }
+    function ghErr(r) {
+        const s = r.status, h = r.responseHeaders || '', ra = h.match(/retry-after:\s*(\d+)/i), rs = h.match(/x-ratelimit-reset:\s*(\d+)/i);
+        if (s === 401) return syncErr('auth');
+        if (s === 429 || (s === 403 && (ra || /x-ratelimit-remaining:\s*0\b/i.test(h)))) return syncErr('rate', ra ? ra[1] * 1000 : rs ? rs[1] * 1000 - Date.now() : 0); // 照 GitHub 回的時間等
+        return syncErr(s === 403 ? 'forbidden' : s === 404 ? 'noRepo' : s >= 500 ? 'server' : 'http');
+    }
+    async function ghCheck(cfg) {
+        const r = await ghReq(cfg, 'GET', '/repos/' + cfg.repo);
+        if (r.status !== 200) throw ghErr(r);
+        if (JSON.parse(r.responseText).private !== true) throw syncErr('publicRepo');
+    }
+    const ghFile = cfg => '/repos/' + cfg.repo + '/contents/' + SYNC.FILE;
+    async function ghGet(cfg) {
+        const r = await ghReq(cfg, 'GET', ghFile(cfg));
+        if (r.status === 404) { await ghCheck(cfg); return { sha: null, doc: { items: {} } }; } // 分辨「檔案還沒建」與「repo 不存在或權杖看不到」
+        if (r.status !== 200) throw ghErr(r);
+        let j, doc;
+        try { j = JSON.parse(r.responseText); doc = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(j.content.replace(/\s/g, '')), c => c.charCodeAt(0)))); } catch (e) { throw syncErr('badFile'); }
+        if (!doc || doc.format !== SYNC.FORMAT || !doc.items || typeof doc.items !== 'object') throw syncErr('badFile'); // 看不懂的檔案不覆寫
+        if (!(doc.version <= SYNC.VERSION)) throw syncErr('newerFile');
+        return { sha: j.sha, doc };
+    }
+    async function ghPut(cfg, doc, sha) { // true＝寫入成功；false＝別的瀏覽器先寫了，要重抓合併
+        const bytes = new TextEncoder().encode(JSON.stringify(doc, null, 1));
+        const r = await ghReq(cfg, 'PUT', ghFile(cfg), Object.assign({ message: 'Claude Chat Tools sync', content: btoa(String.fromCharCode(...bytes)) }, sha ? { sha } : {}));
+        if (r.status === 200 || r.status === 201) return true;
+        if (r.status === 409 || (r.status === 422 && /sha/i.test(r.responseText || ''))) return false;
+        throw ghErr(r);
+    }
+    async function syncRound(cfg, connecting) {
+        for (let i = 0; i < SYNC.TRIES; i++) {
+            if (i) await new Promise(z => setTimeout(z, SYNC.CONFLICT_MS * i));
+            const R = await ghGet(cfg);
+            if (!connecting && !sameCfg(cfg, syncCfg())) return; // 等網路時使用者按了停止同步
+            // 讀本機、合併、寫回之間不可有 await：使用者剛改的才不會被舊資料蓋掉
+            const items = syncMerge(syncLocal(), R.doc.items);
+            syncApply(items);
+            if (R.sha && JSON.stringify(items) === JSON.stringify(R.doc.items)) return;
+            if (await ghPut(cfg, Object.assign({}, R.doc, { format: SYNC.FORMAT, version: SYNC.VERSION, items }), R.sha)) return;
+        }
+        throw syncErr('conflict');
+    }
+    let syncRun = null, syncAgain = false;
+    function syncSave(code, until) { const st = syncStat(); GM_setValue('syncStatus', code ? { okAt: st.okAt || 0, error: code, until: until || 0 } : { okAt: Date.now(), error: '' }); renderPanel(); }
+    // 同一頁一次只跑一輪；跑的途中又改了，結束後再跑一輪
+    function syncNow() {
+        clearTimeout(syncT.push); clearTimeout(syncT.retry);
+        if (!syncCfg()) return Promise.resolve();
+        if (syncRun) { syncAgain = true; return syncRun; }
+        syncRun = (async () => {
+            do {
+                syncAgain = false;
+                const cfg = syncCfg(); if (!cfg) return;
+                try { await syncRound(cfg); if (sameCfg(cfg, syncCfg())) syncSave(''); }
+                catch (e) {
+                    if (!sameCfg(cfg, syncCfg())) return;
+                    const code = e.code || 'unknown'; console.log(tr('[ClaudeChatTools] 設定同步失敗：'), code);
+                    const wait = Math.max(SYNC.RETRY_MS, e.wait || 0);
+                    syncSave(code, Date.now() + wait);
+                    if (SYNC_TRANSIENT.includes(code)) syncT.retry = setTimeout(syncNow, wait);
+                    return;
+                }
+            } while (syncAgain);
+        })().finally(() => { syncRun = null; });
+        return syncRun;
+    }
+    // 權杖失效這類要使用者處理的錯誤不重打；限流中也不追打，等上面排好的重試
+    const syncBlocked = () => { const { error: e, until } = syncStat(); return !!e && (e === 'rate' ? Date.now() < until : !SYNC_TRANSIENT.includes(e)); };
+    async function syncFresh() {
+        if (!syncCfg() || syncBlocked()) return;
+        await Promise.race([syncNow(), new Promise(z => setTimeout(z, SYNC.FRESH_WAIT_MS))]);
+    }
+    async function syncConnect(repo, token) { // 先確認真的能同步才存下來；回傳錯誤代碼，成功是空字串
+        const cfg = { repo, token };
+        if (syncRun) await syncRun;
+        try {
+            await ghCheck(cfg);
+            if (isPaused() && !load('optAt', {}).paused) syncStamp('paused'); // 舊版按的暫停沒有時間：不能因為連上同步就被解除
+            await syncRound(cfg, true);
+            GM_setValue('sync', cfg); syncSave(''); return '';
+        } catch (e) { return e.code || 'unknown'; }
+    }
+    function syncStop() { clearTimeout(syncT.push); clearTimeout(syncT.retry); GM_setValue('sync', null); GM_setValue('syncStatus', null); renderPanel(); }
+    function syncBack() {
+        if (document.hidden || !syncCfg() || syncBlocked() || Date.now() - (syncStat().okAt || 0) < SYNC.MIN_PULL_MS) return;
+        syncNow();
+    }
+    function syncPoll() {
+        if (!syncCfg() || syncBlocked()) return;
+        const v = load('syncPoll', null), now = Date.now();
+        if (v && v.tab !== TAB && now - v.t < SYNC.LEASE_MS) return;
+        save('syncPoll', { tab: TAB, t: now }); syncNow();
+    }
+    if (hasGM) {
+        document.addEventListener('visibilitychange', syncBack);
+        window.addEventListener('focus', syncBack);   // 兩個瀏覽器並排時分頁一直看得見，不會有 visibilitychange
+        window.addEventListener('online', syncBack);
+        setInterval(syncPoll, SYNC.POLL_MS);
+        whenReady(() => syncNow());
+    }
+    TOOLS.meter.syncFresh = syncFresh;
+    const SYNC_MSG = {
+        auth: () => tr('權杖無效或已過期'), forbidden: () => tr('權杖不能寫入這個 repo，Contents 要選 Read and write'), noRepo: () => tr('找不到 repo，或權杖沒有開放這個 repo'),
+        publicRepo: () => tr('這個 repo 是公開的，請改用私人的'), badFile: () => tr('repo 裡的同步檔看不懂，沒有覆寫'), newerFile: () => tr('資料是較新版寫的，請先更新這個瀏覽器的腳本'),
+        network: () => tr('連不上 GitHub，會自動再試'), timeout: () => tr('連不上 GitHub，會自動再試'), server: () => tr('GitHub 暫時有問題，會自動再試'), rate: () => tr('GitHub 要求晚一點再連，會自動再試'), conflict: () => tr('別的瀏覽器正在寫入，會自動再試'),
+    };
+    const syncText = code => (SYNC_MSG[code] || (() => tr('同步失敗：{e}', { e: code })))();
+    const parseRepo = t => (t.trim().match(/^(?:https?:\/\/)?(?:www\.)?(?:github\.com\/)?([\w-]+\/[\w.-]+?)(?:\.git)?\/*$/i) || [])[1] || '';
+    // 輸入框只建一次、面板重畫時重複使用：面板每輪都會重畫，重建的話打到一半的字會不見
+    let syncForm = null;
+    function syncSection() {
+        const s = uiDiv('ccm-ui-sec ccm-sec-sync'), cfg = syncCfg(), st = syncStat();
+        const t = st.okAt ? new Date(st.okAt) : null, hm = t ? String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0') : '';
+        s.append(uiHead(tr('設定同步'), !cfg ? tr('沒有開啟') : st.error ? tr('同步失敗') : tr('已同步 {t}', { t: hm })));
+        if (cfg) {
+            s.append(uiSmall(tr('門檻、停下來時、自動交接、語言、暫停會跟其他瀏覽器一致；自動允許授權不同步')));
+            if (st.error) s.append(uiSmall(syncText(st.error), true));
+            s.append(uiSmall(cfg.repo + ' · ' + cfg.token.slice(0, 4) + '…' + cfg.token.slice(-4)));
+            const r = uiDiv('ccm-ui-gap ccm-ui-ctl ccm-sync-btns'); r.append(uiBtn(tr('立即同步'), 'ccm-sync-now', () => syncNow()), uiBtn(tr('停止同步'), 'ccm-sync-stop', syncStop)); s.append(r);
+            return s;
+        }
+        if (!syncForm) {
+            const inp = c => { const x = document.createElement('input'); x.type = 'text'; x.className = 'ccm-ui-input ' + c; x.spellcheck = false; x.autocomplete = 'off'; // 用 text 不用 password，免得瀏覽器跳出儲存密碼
+                x.addEventListener('keydown', e => { if (e.key !== 'Escape') e.stopPropagation(); }); return x; };
+            syncForm = { repo: inp('ccm-sync-repo'), token: inp('ccm-sync-token'), msg: '', busy: false };
+        }
+        const F = syncForm;
+        F.repo.placeholder = tr('帳號/私人 repo 名稱'); F.token.placeholder = tr('GitHub 權杖（Contents 讀寫）');
+        // v0.19.1：還沒連線時寫清楚資料存在哪、要準備什麼（使用者 2026-12-16：別人看到兩個空欄位不會知道要做什麼）
+        const link = (txt, href) => { const a = document.createElement('a'); a.className = 'ccm-ui-link'; a.textContent = txt; a.href = href; a.target = '_blank'; a.rel = 'noopener noreferrer'; return a; };
+        const step = (n, ...x) => { const d = uiDiv('ccm-ui-small ccm-sync-step'), t = document.createElement('div'); t.append(...x); d.append(uiDiv('', n + '.'), t); return d; };
+        s.append(uiSmall(tr('讓你的每個瀏覽器用同一套設定。設定存在你自己的 GitHub 私人 repo，不會傳給腳本作者或其他人。不設定也能正常使用。')),
+            step(1, link(tr('建立私人 repo'), 'https://github.com/new?name=claude-chat-tools-data&description=Claude+Chat+Tools+sync+data&visibility=private'), tr('：名稱和「私人」已填好，按建立')),
+            step(2, link(tr('產生權杖'), 'https://github.com/settings/personal-access-tokens/new?name=Claude+Chat+Tools+sync&expires_in=none&contents=write'), tr('：在 Repository access 選「Only select repositories」，再選剛才的 repo，產生後複製')),
+            step(3, tr('把 repo 名稱和權杖填在下面，按連線。其他瀏覽器填同一組')));
+        F.repo.setAttribute('aria-label', F.repo.placeholder); F.token.setAttribute('aria-label', F.token.placeholder);
+        s.append(F.repo, F.token);
+        if (F.msg) s.append(uiSmall(F.msg, true));
+        const row = uiDiv('ccm-ui-gap ccm-ui-ctl');
+        row.append(uiBtn(F.busy ? tr('連線中') : tr('連線'), 'ccm-sync-go', async () => {
+            if (F.busy) return;
+            const repo = parseRepo(F.repo.value), token = F.token.value.trim();
+            if (!repo || !token) { F.msg = tr('請填 repo 與權杖'); renderPanel(); return; }
+            F.busy = true; F.msg = ''; renderPanel();
+            const code = await syncConnect(repo, token);
+            F.busy = false; if (code) F.msg = syncText(code); else syncForm = null;
+            renderPanel();
+        }));
+        s.append(row); return s;
+    }
     PAGE.__ccmOpts = opts; // 測試用
     const effOnStop = o => (o.thr >= 0.85 ? 'draft' : o.onStop); // 85% 時剩下的空間來不及歸檔
     const textOf = m => (m.content || []).filter(b => b.type === 'text').map(b => b.text || '').join('\n');
@@ -1088,10 +1398,11 @@
     // 只在「這個分頁親眼看到這一輪做完」時動手：打開一個早就超過門檻的對話串來看，不會突然送出交接請求。
     // 每串一次；被壓縮、降到門檻以下後重新算。
     const overSeen = {};   // cid → 打開時就已經做完的那一則
+    const turnDone = last => !!last && last.sender === 'assistant' && NORMAL_STOP.includes(last.stop_reason) && state.live !== 'running';
+    function markSeen(cid, last) { if (!(cid in overSeen)) overSeen[cid] = turnDone(last) ? last.uuid : ''; } // 等別的瀏覽器時也要記，接手才知道是不是親眼看到的
     function handleOver(cid, last) {
-        const L = state.last, o = opts();
-        const done = last && last.sender === 'assistant' && NORMAL_STOP.includes(last.stop_reason) && state.live !== 'running';
-        if (!(cid in overSeen)) overSeen[cid] = done ? last.uuid : '';
+        const L = state.last, o = opts(), done = turnDone(last);
+        markSeen(cid, last);
         if (L.pct < o.thr) { if (load('over:' + cid, 0)) save('over:' + cid, 0); return false; }
         if (!done || last.uuid === overSeen[cid] || !autoHandoffOn(o) || load('over:' + cid, 0) || load('await:' + cid, 0)) return false;
         const ed = document.querySelector(SEL.input);
@@ -1177,7 +1488,7 @@
         // v0.15.1：標籤固定寬、只放百分比（使用者：跟交接鈕一樣大）。原本接在後面的補充字改放提示：
         // 建議換串另有藍色外框、自動暫停另有底部燈帶流光
         setTxt(Math.round(L.pct * 100) + '%');
-        const extra = [L.over ? tr('已到停止門檻，該歸檔交接了') : '', L.switchWorth ? tr('Claude 建議換串') : '', isPaused() ? tr('自動觸發已暫停') : gate() === 'stale' ? tr('不自動（超過 {n} 天）', { n: CFG.STALE_DAYS }) : ''].filter(Boolean);
+        const extra = [L.over ? tr('已到停止門檻，該歸檔交接了') : '', L.switchWorth ? tr('Claude 建議換串') : '', isPaused() ? tr('自動觸發已暫停') : gate() === 'stale' ? tr('不自動（超過 {n} 天）', { n: CFG.STALE_DAYS }) : otherBrowser(L.cid) ? tr('由 {b} 自動動作，這邊待命', { b: state.own.br }) : ''].filter(Boolean);
         el.title = (extra.length ? extra.join(tr('・')) + '\n' : '') + tr('點一下看詳細資料');
         paint(L.pct >= opts().thr ? 'high' : L.pct >= CFG.WARN_PCT ? 'warn' : L.switchWorth ? 'sug' : 'normal');
         renderStrip(L.pct >= opts().thr ? 'red' : L.pct >= CFG.WARN_PCT ? 'yellow' : L.switchWorth ? 'blue' : null);
@@ -1309,6 +1620,11 @@
 .ccm-panel .ccm-seg>.ccm-seg-ph:hover{color:var(--ccm-dim)}
 /* v0.15.2：文字靠左、控制項靠右（開關、按鈕、分段選項都一樣）——設定清單的慣例，讀的人左邊看說明、右邊找操作 */
 .ccm-panel .ccm-ui-ctl{display:flex;justify-content:flex-end}
+.ccm-panel .ccm-sync-btns{gap:var(--ccm-s2)}
+.ccm-panel .ccm-sync-step{display:flex;gap:var(--ccm-s1)}
+.ccm-panel .ccm-sync-step>div:first-child{flex:0 0 1.1em}
+.ccm-panel .ccm-sync-step .ccm-ui-link{margin:0;color:var(--ccm-fg)}
+.ccm-panel .ccm-ui-input{display:block;box-sizing:border-box;width:100%;height:var(--ccm-h);margin-top:var(--ccm-s2);padding:0 var(--ccm-s2);border:1px solid var(--ccm-line);border-radius:var(--ccm-r);background:var(--ccm-base);color:inherit;font:inherit;font-size:var(--ccm-fs-sm)}
 @media (prefers-reduced-motion:reduce){.ccm-ui,.ccm-ui *{transition:none!important}}
 `;
     function ensureUiCss() {
@@ -1329,6 +1645,8 @@
     function renderPanel() {
         if (!panel) return;
         if (!el || !el.isConnected || el.style.display === 'none') { closePanel(); return; }
+        // 要在最前面記：下面組同步那一段時，輸入框就會從面板搬走、失去焦點
+        const act0 = document.activeElement, keep = act0 && act0.classList.contains('ccm-ui-input') && panel.contains(act0) ? [act0, act0.selectionStart, act0.selectionEnd] : null;
         const L = state.last, d = isDark();
         const r = el.getBoundingClientRect();
         const old = isOldTitle();
@@ -1382,6 +1700,7 @@
         parts.push(pauseSection());
         parts.push(...autoSections());
         panel.replaceChildren(...parts);
+        if (keep && keep[0].isConnected) { keep[0].focus({ preventScroll: true }); keep[0].setSelectionRange(keep[1], keep[2]); } // 重畫會讓輸入框失去焦點
     }
     // ── 6b. 面板的「自動續做」「自動交接」「自動允許授權」三段（mockup 1–3、6–7 區）──
     // 分段選項：選中 65×28、間距 16、框圓角 12、選中圓角 9
@@ -1431,11 +1750,13 @@
         const sec = uiDiv('ccm-ui-sec ccm-sec-pause');
         // v0.15.4：自動續做沒有自己的開關，標題段併進總開關（使用者 2026-12-15）；續做進度改在這裡的狀態字
         const L = state.last || {};
-        const st = !on ? tr('已暫停') : L.continuing ? tr('續做中・已自動 {n} 次', { n: L.autoN || 0 }) : tr('運作中');
+        const st = !on ? tr('已暫停') : !g && L.cid && otherBrowser(L.cid) ? tr('待命') : L.continuing ? tr('續做中・已自動 {n} 次', { n: L.autoN || 0 }) : tr('運作中');
         sec.append(uiHead(tr('自動觸發'), st, toggle(on, false, v => setPaused(!v), tr('自動觸發'))));
         sec.append(on ? uiSmall(tr('總開關：關掉後續做、交接、自動允許授權、補送、重置後繼續都會停著，打開後接著做；Tampermonkey 選單也能切換'))
                       : uiSmall(tr('所有自動動作都停著；每個分頁、重新整理後都維持暫停，要你自己打開'), true));
         if (on && g === 'stale') sec.append(uiSmall(tr('這串最後一則超過 {n} 天，腳本不自動；送出新訊息後恢復', { n: CFG.STALE_DAYS }), true));
+        // v0.18.0：這邊沒動作時要看得出原因
+        if (on && !g && L.cid && otherBrowser(L.cid)) sec.append(uiSmall(state.own.paused ? tr('最後一則是從 {b} 送的，那邊暫停中，這邊不接手', { b: state.own.br }) : tr('最後一則是從 {b} 送的，由那邊自動動作；{n} 分鐘沒動才由這邊接手', { b: state.own.br, n: CFG.TAKEOVER_MS / 60000 })));
         return sec;
     }
     function autoSections() {
@@ -1500,6 +1821,7 @@
         s5.append(uiDiv('', '語言 Language'), uiSmall(tr('介面與腳本送出的文字用哪一種；Claude 寫的格式兩種都認得')));
         const lg = uiDiv('ccm-ui-gap ccm-ui-ctl'); lg.append(seg([['auto', tr('自動')], ['zh', '中文'], ['en', 'English']], o.lang, setLang, null, 4)); s5.append(lg);
         out.push(s5);
+        if (hasGM) out.push(syncSection());
         return out;
     }
     // 面板開著時，輸入框打字／清空要即時反映到〔校正〕的停用狀態
@@ -1578,14 +1900,17 @@
     let lastDark = null;
     setInterval(() => { const dk = isDark(); if (dk !== lastDark) { lastDark = dk; if (el && el.isConnected) render(); const hb = document.querySelector('.cho-btn'); if (hb) hb.classList.toggle('ccm-dark', dk); renderPanel(); } }, 1000);
     setInterval(() => { if (location.pathname !== lastPath) { lastPath = location.pathname; state.last = null; state.pageAt = Date.now(); render(); if (CHAT_RE.test(lastPath)) scheduleRefresh(); } }, 1000);
-    // ── 8. 送出時在訊息尾端附用量標記：[ctx 47%・47.2萬] ──
+    // ── 8. 送出時在訊息尾端附用量標記：[ctx 47%・47.2萬・Firefox] ──
     // Claude 在 claude.ai 遠端工作階段看不到 hook、也送不了 /context；附在使用者訊息裡是它每輪唯一讀得到的地方。
     // 做法：攔下送出（Enter、送出鈕）→ 游標移到尾端、新段落插入標記 → 下一格再按一次送出鈕（帶旗標放行）。
     // 不在攔截當下直接放行：ProseMirror 讀 DOM 變動是非同步的，同一個事件裡送出可能送到加標記前的內容。
     // 以 / 開頭的不加（/context 這類本機指令，加了會變成一般訊息）；已經有標記、還沒有估算值時也不加。
-    const TAG_RE = /\[ctx \d+%(?:・[\d.]+萬| · [\d.]+k)\]\s*$/;
     let passSend = false;
-    function tagText() { const L = state.last; return L ? '[ctx ' + Math.round(L.pct * 100) + '%' + (TOOLS.lang() === 'en' ? ' · ' + Math.round(L.C / 1e3) + 'k]' : '・' + (L.C / 1e4).toFixed(1) + '萬]') : ''; }
+    // v0.18.0：多附瀏覽器與暫停（TAG_RE 在第 0b 節）：[ctx 47%・47.2萬・Firefox・暫停]
+    function tagText() {
+        const L = state.last, en = TOOLS.lang() === 'en', sep = en ? ' · ' : '・'; if (!L) return '';
+        return '[ctx ' + [Math.round(L.pct * 100) + '%', en ? Math.round(L.C / 1e3) + 'k' : (L.C / 1e4).toFixed(1) + '萬', BROWSER].concat(isPaused() ? [en ? 'paused' : '暫停'] : []).join(sep) + ']';
+    }
     function shouldTag(ed) {
         if (!CFG.TAG_ON_SEND || passSend || state.autoPending || !ed || !CHAT_RE.test(location.pathname)) return false;
         if (isOldTitle()) return false; // v0.9.0：已交接的舊串只是翻資料，用量沒有意義，不附標記
@@ -3700,6 +4025,8 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
         }
         async function done(box, pick, cm, M) {
             box.dataset.cctDone = '1';
+            // v0.19.0：按之前先抓一次設定，別的瀏覽器剛按了暫停就不按；記號拿掉，恢復後才會接著按
+            if (M.syncFresh) { await M.syncFresh(); if (!pick.isConnected) return; if (M.gate()) { delete box.dataset.cctDone; return; } }
             let up = box, what = '';
             // 往上找到第一段「不是按鈕」的文字（授權卡的說明，例如要讀哪個網站）
             for (let i = 0; up && i < 6 && !what; i++, up = up.parentElement) {
@@ -3720,7 +4047,7 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
             const M = TOOLS.meter; if (!M || !M.opts().autoAllow) return;
             const cm = location.pathname.match(CHAT); if (!cm) return;
             // v0.9.0：過總閘（暫停時授權卡停著等使用者自己按）；同一串開兩個分頁時，只讓拿著鎖的那邊按（兩邊都按可能按到下一張卡）
-            if (M.gate() || M.otherHolds(cm[1])) return;
+            if (M.gate() || M.otherHolds(cm[1]) || M.otherBrowser(cm[1])) return;
             // v0.5.2：照真實授權卡（2026-11-14 錄到）用屬性找：[data-approval-allow] 裡有「一律允許此網站」（含 [data-approval-lasting]）與「允許一次」（button[data-approval-primary]），旁邊的拒絕鈕 aria-keyshortcuts=Escape
             for (const g of document.querySelectorAll('[data-approval-allow]')) {
                 if (g.closest(OWN)) continue;
