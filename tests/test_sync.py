@@ -20,6 +20,7 @@ MUT={
  'joinpause':("if (isPaused() && !load('optAt', {}).paused) syncStamp('paused');","",'連上同步不會解除原本的暫停'),
  'again':("if (syncRun) { syncAgain = true; return syncRun; }","if (syncRun) return syncRun;",'上傳中再改也會傳'),
  'lease':("if (v && v.tab !== TAB && now - v.t < SYNC.LEASE_MS) return;","",'定時抓只由一個分頁做'),
+ 'newpublic':('&visibility=private','','沒連線時說明資料存哪、怎麼準備'),
  'focus':("if (keep && keep[0].isConnected)","if (false)",'重畫面板不打斷輸入'),
 }
 want=None
@@ -135,6 +136,8 @@ def run(cr,ff):
         gh=GH();gh.set({'thr':IT(0.4,5),'paused':IT(False,5)});a=op(b,gh,ls={'paused':True},cfg=False,dark=dark);a.click('#ccm-badge');a.wait_for_timeout(300)
         a.click('.ccm-sync-repo');a.keyboard.type('https://github.com/me/da');a.evaluate("__ccmPause(true);localStorage.removeItem('ccm:optAt')");a.keyboard.type('ta')
         chk('重畫面板不打斷輸入',a.input_value('.ccm-sync-repo')=='https://github.com/me/data',a.input_value('.ccm-sync-repo'))
+        t=a.inner_text('.ccm-sec-sync');L=a.evaluate("[...document.querySelectorAll('.ccm-sync-step a')].map(x=>x.href+' '+x.target)")
+        chk('沒連線時說明資料存哪、怎麼準備','自己的 GitHub 私人 repo' in t and a.locator('.ccm-sync-step').count()==3 and len(L)==2 and 'github.com/new?' in L[0] and 'visibility=private' in L[0] and 'personal-access-tokens/new?' in L[1] and 'contents=write' in L[1] and all(x.endswith('_blank') for x in L),[t,L])
         if SHOT: a.locator('.ccm-sec-sync').scroll_into_view_if_needed();a.screenshot(path=SHOT+'/off-%s.png'%b.browser_type.name)
         a.click('.ccm-sync-go');a.wait_for_timeout(300);chk('沒填權杖會提示','請填' in a.inner_text('.ccm-sec-sync'))
         a.fill('.ccm-sync-token','wrong');a.click('.ccm-sync-go');a.wait_for_timeout(700);chk('權杖錯會提示、不存下來','權杖無效' in a.inner_text('.ccm-sec-sync') and a.evaluate("localStorage.getItem('gm:sync')") is None)
@@ -142,6 +145,7 @@ def run(cr,ff):
         a.click('.ccm-sync-go');a.wait_for_timeout(1000);t=a.inner_text('.ccm-sec-sync');chk('連線成功、套用遠端設定','已同步' in t and TOKEN not in t and 'me/data' in t and opts(a)['thr']==0.4,t)
         chk('連上同步不會解除原本的暫停',paused(a) and gh.items['paused']['v'] is True,gh.text)
         if SHOT: a.locator('.ccm-sec-sync').scroll_into_view_if_needed();a.screenshot(path=SHOT+'/on-%s.png'%b.browser_type.name)
+        chk('連線後收起步驟',a.locator('.ccm-sync-step').count()==0 and '門檻、停下來時' in t,t)
         a.click('.ccm-sync-stop');a.wait_for_timeout(300);n=len(gh.log);focus(a);chk('停止後不再連線',len(gh.log)==n and a.locator('.ccm-sync-go').count()==1)
         chk('權杖不放網頁讀得到的地方',a.evaluate("Object.entries(localStorage).every(([k,v])=>k.startsWith('gm:')||!v.includes('%s'))"%TOKEN));close(a)
 with sync_playwright() as p:

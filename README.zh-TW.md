@@ -12,6 +12,7 @@ claude.ai 的 Tampermonkey 腳本。顯示對話空間用了多少、讓大工�
 | **交接** \* | 請 Claude 歸檔並寫好開場白，接著把舊對話串改名、在同一個 Project 開新對話串，再送出開場白 |
 | **額度重置倒數** | 全螢幕翻頁鐘，倒數到額度重置 |
 | **重置後補送** | 補送因額度用完而送不出去的自動訊息，並讓被切斷的那一輪接著做 |
+| **設定同步** | 讓你的每個瀏覽器用同一套設定，存在你自己的 GitHub 私人 repo。預設關閉，[設定方法](#設定同步) |
 | **自動允許授權** | 代你按 claude.ai 授權卡上的允許，預設關閉 |
 
 \* 要先[跟你的 Claude 約定格式](#跟你的-claude-約定格式)。
@@ -24,7 +25,7 @@ claude.ai 的 Tampermonkey 腳本。顯示對話空間用了多少、讓大工�
 
 點對話頁首的用量按鈕會打開面板，所有設定都在裡面。
 
-<img src="docs/panel-zh-TW.png" width="346" alt="設定面板">
+<img src="docs/panel-zh-TW.png" width="344" alt="設定面板">
 
 ## 跟你的 Claude 約定格式
 
@@ -42,6 +43,30 @@ claude.ai 的 Tampermonkey 腳本。顯示對話空間用了多少、讓大工�
 
 規則檔請選跟介面同一種語言的。Claude 寫的格式兩種語言都認得，但腳本自己送出的訊息會用介面的語言。
 
+## 設定同步
+
+可做可不做。你在好幾個瀏覽器使用 claude.ai 時，可以讓它們用同一套設定。不設定也能正常使用，而且腳本完全不會連線到 GitHub。
+
+| | |
+|---|---|
+| **會同步** | 停止門檻、停下來時、自動交接、語言、暫停 |
+| **不會同步** | 自動允許授權、權杖、對話內容、每個對話串的進度 |
+| **存在哪裡** | 你自己的 GitHub 私人 repo，一個叫 `claude-chat-tools.json` 的檔案。不會傳給腳本作者或其他人 |
+
+**為什麼要私人 repo？** 公開的 repo 誰都看得到，所以腳本會拒絕連線到公開 repo。
+
+**權杖（token）是什麼？** 讓腳本讀寫那個 repo 的鑰匙。它存在這個瀏覽器的 Tampermonkey 裡，只會送給 GitHub。產生時只開放這一個 repo，萬一外流，影響也只到這個 repo。
+
+設定方法：
+
+1. [建立私人 repo](https://github.com/new?name=claude-chat-tools-data&description=Claude+Chat+Tools+sync+data&visibility=private)。名稱和「私人」都已填好，按 **Create repository**。
+2. [產生權杖](https://github.com/settings/personal-access-tokens/new?name=Claude+Chat+Tools+sync&expires_in=none&contents=write)。權限和不過期都已填好。確認 **Resource owner** 是 repo 的擁有者，在 **Repository access** 選 **Only select repositories**，再選剛才的 repo，然後產生並複製。權杖只會顯示一次。
+3. 打開面板，在最下面的「設定同步」填 `你的帳號/claude-chat-tools-data` 和權杖，按「連線」。
+
+其他瀏覽器在面板填同一組 repo 和權杖。第一次連線時，還沒改過的設定會以先連線的瀏覽器為準。
+
+不想用了，就在每個瀏覽器的面板按「停止同步」，再到 [GitHub 的權杖頁](https://github.com/settings/personal-access-tokens)刪掉權杖。
+
 ## 使用前先知道
 
 - 〔自動〕訊息是用你的身分送出的。約定裡寫明 Claude 不能把它當成你的同意，但這要靠 Claude 遵守，腳本擋不住。
@@ -55,4 +80,3 @@ claude.ai 的 Tampermonkey 腳本。顯示對話空間用了多少、讓大工�
 - **用量從哪裡來：**伺服器回報的實際用量。讀不到時，改用最近一次 /context 的結果，加上之後新增內容的估算。
 - **什麼時候不會自動動作：**標題開頭是 `(old)`，或最後一則訊息超過 14 天的對話串。同一個對話串開在兩個分頁時，只有一個分頁會動作。
 - **強制換串：**Claude 寫不了交接時，自己複製開場白，再按面板上的「強制換串」。
-- **設定同步：**在面板最下面填 GitHub 私人 repo 與權杖（只需要那個 repo 的 Contents 讀寫），停止門檻、停下來時、自動交接、語言、暫停就會跟你的其他瀏覽器一致。每個瀏覽器各設定一次。沒設定就完全不連線。自動允許授權不同步，權杖只存在這個瀏覽器。
