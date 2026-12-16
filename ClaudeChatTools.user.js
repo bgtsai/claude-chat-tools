@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Claude 對話工具
 // @namespace    https://github.com/bgtsai/claude-chat-tools
-// @version      0.15.5
+// @version      0.16.0
 // @description  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）。合併自 claude-context-meter、claude-context-usage-grid、claude-chat-handover、cooldown-flipclock
 // @author       bgtsai
 // @match        https://claude.ai/*
@@ -38,7 +38,7 @@
         return true;
     })()) return;
 
-    const TOOLS_VERSION = '0.15.5';
+    const TOOLS_VERSION = '0.16.0';
     const TOOLS = {}; // 模組之間的介面：handover.run（交接模組）、meter（用量模組的 state 與設定）
     // v0.10.3：頁首（標題、⋯、Project 連結）集中在這裡找，兩個模組共用。
     // 2026-12-08 claude.ai 改版：沒有 [data-testid="session-title-split"] 了，頁首在 main 裡（外框有時是 toolbar「頁面工具」、有時是 banner）：
@@ -85,10 +85,12 @@
         HANDOFF_H: 5000,              // H：交接內容
         WORK_W: 40000,                // W：新對話串要重讀的工作資料
         K_READ: 0.1, K_WRITE: 1.25,   // 快取讀取／寫入相對正常價的比例（01 第⑫條）
-        // v0.11.0：claude.ai 的 Claude Code 雲端環境帶 CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=80，約 78 萬（80%）就自動壓縮，不是 96.7 萬
-        // （Route Rain_V9 串 2026-12-09 在環境變數裡查到）；截圖多的對話串 /context 可能少算，所以再往下留
-        WARN_PCT: 0.55,               // 開始提醒的用量（黃）
-        HIGH_PCT: 0.65,               // 紅的預設（實際紅燈照「停止門檻」）：78 萬壓縮 − 歸檔交接約 10～15 萬
+        // v0.16.0：實際壓縮點約 64 萬（2026-12-16 伺服器用量 63.3 萬的下一輪就壓縮；可能是 80 萬的 80%），不是先前推論的 78 萬
+        WARN_PCT: 0.45,               // 開始提醒的用量（黃）
+        HIGH_PCT: 0.50,               // 停止門檻的預設（紅）：64 萬 − 歸檔交接約 10 萬 − 緩衝 4 萬
+        COMPACT_MARGIN: 0.13,         // 門檻最高只到「實測最低壓縮點 − 這麼多」
+        COMPACT_MAX_TOOLS: 15,        // 壓縮前最後一次讀到用量之後，工具呼叫超過這麼多次的紀錄不拿來定門檻（那一輪可能又長了很多）
+        THR_FLOOR: 0.35,              // 自動下調的下限：新對話串一開始就約 25%，再低會一直換串
         WARN_STEP: 0.10,              // 之後每增加多少再提醒一次
         AUTO_CTX: true,               // 自動送 /context 校正
         AUTO_FIRST_MIN_MSGS: 2,       // 沒有校正點時，至少幾則訊息才送
@@ -132,14 +134,15 @@
     const state = { orgId: null, last: null, err: null, autoPending: false };
     const curCid = () => (location.pathname.match(CHAT_RE) || [])[1] || '';
     TOOLS.meter = { state, opts: () => opts(), save: (k, v) => save(k, v), load: (k, d) => load(k, d),
-        isWaiting: () => { const a = load('await:' + curCid(), 0); return a === 'manual' || a === 'suggest'; },
+        isWaiting: () => { const a = load('await:' + curCid(), 0); return a === 'manual' || a === 'suggest' || a === 'over'; },
         isDark: () => isDark(),   // v0.13.0：交接鈕的淡藍底分深淺色
         pill: (n, h, t) => pill(n, h, t), // v0.14.0：交接鈕跟用量標籤共用膠囊樣式
         // 手動交接：代送請求，記下「等〔交接就緒〕」；成功回 true
         // kind：manual＝使用者按交接鈕；suggest＝Claude 寫了〔建議交接〕、自動交接開著。兩者〔交接就緒〕後都接著開新串
-        requestHandoff: async (kind) => {
+        // over＝用量到停止門檻（v0.16.0），note 是接在後面的原因
+        requestHandoff: async (kind, note) => {
             const cid = curCid(); if (!cid) return false;
-            const ok = await fillSend(AUTO_PREFIX + '請歸檔、準備交接內容，完成後用〔交接就緒〕格式附上開場白。\n' + tagText(), '交接請求', { await: kind || 'manual' });
+            const ok = await fillSend(AUTO_PREFIX + '請歸檔、準備交接內容，完成後用〔交接就緒〕格式附上開場白。\n' + (note ? note + '\n' : '') + tagText(), '交接請求', { await: kind || 'manual' });
             if (ok) save('await:' + cid, kind || 'manual');
             return ok;
         } };
@@ -373,7 +376,8 @@
         if (prev && su.used < prev.used * CFG.COMPACT_DROP) {
             const log = load('compactLog', []);
             log.push({ cid, idx: trunk.length, before: prev.used, beforeAt: prev.t, after: su.used, afterAt: now, win: su.max,
-                tools: Math.max(0, n - (prev.n || 0)), gap: now - prev.t >= CFG.GAP_RECHECK_MS, src: '伺服器' });
+                tools: Math.max(0, n - (prev.n || 0)), gap: now - prev.t >= CFG.GAP_RECHECK_MS, src: '伺服器',
+                manual: trunk.slice(-6).some(m => m.sender === 'human' && textOf(m).trim().startsWith('/compact')) });
             save('compactLog', log.slice(-CFG.COMPACT_LOG_MAX));
         }
         save('su:' + cid, { used: su.used, t: now, n });
@@ -436,6 +440,7 @@
         state.last.autoN = autoCount(trunk);
         const lm = trunk[trunk.length - 1], lt = lm && Date.parse(lm.created_at || lm.updated_at || '');
         state.last.lastAt = isFinite(lt) ? lt : 0; // 最後一則的時間：超過 STALE_DAYS 天不自動（沒有時間欄位就當作新的）
+        state.last.over = pct >= opts().thr;   // v0.16.0：到停止門檻 → 交接鈕「建議交接」
         state.last.lastSender = lm ? lm.sender : ''; state.last.lastStop = lm && lm.stop_reason || ''; // 重置後要不要接著做（maybeResume）
         state.last.continuing = !!ci || (trunk.length && trunk[trunk.length - 1].sender === 'human' && textOf(trunk[trunk.length - 1]).trim().startsWith(AUTO_PREFIX + '繼續'));
         state.err = null;
@@ -459,7 +464,7 @@
         if (!autoFlow(cid, trunk, calib) && !(state.last && state.last.server)) maybeAutoContext(cid, trunk, pct, calib);
     }
 
-    // ── 3. 提醒：70% 起每 +10% 一次；換串划算時標示 ──
+    // ── 3. 提醒：黃燈（WARN_PCT）起每 +10% 一次；換串划算時標示 ──
     function warnIfNeeded(cid, pct) {
         if (pct < CFG.WARN_PCT) return;
         const level = Math.floor((pct - CFG.WARN_PCT) / CFG.WARN_STEP + 1e-9);
@@ -671,9 +676,21 @@
     const MEASURE_RE = /^〔量用量〕/;   // v0.5.0：Claude 要準確用量時寫這行，腳本送 /context 再補送〔自動〕已校正用量（Claude 要求）
     const AUTO_PREFIX = '〔自動〕';
     const OPT_DEF = { thr: CFG.HIGH_PCT, onStop: 'handoff', autoHandoff: false, autoAllow: false, autoResend: true };
-    const THR_OPTS = [0.55, 0.60, 0.65, 0.70];   // v0.11.0：原本 70～85%，壓縮點其實約 80%（見 CFG.WARN_PCT 上面的註解）
-    // 舊版存的 75／80／85% 已經在壓縮點附近或之後：改用新的預設
-    const opts = () => { const o = Object.assign({}, OPT_DEF, load('opt', {})); if (!THR_OPTS.includes(o.thr)) o.thr = OPT_DEF.thr; return o; };
+    const THR_OPTS = [0.40, 0.45, 0.50, 0.55];   // v0.16.0：實際約 64 萬就壓縮（見 CFG.WARN_PCT 上面的註解）
+    // 實測過的壓縮點推出來的門檻上限（沒有可用紀錄＝null）。只認伺服器實際用量、緊接著壓縮的紀錄；
+    // 閒置 30 分鐘以上（gap）可能是離開太久才壓縮、使用者自己打 /compact（manual）跟門檻無關，都不算
+    function thrCap() {
+        const at = load('compactLog', []).filter(e => e && e.src === '伺服器' && !e.gap && !e.manual && e.tools <= CFG.COMPACT_MAX_TOOLS && e.before > 0 && e.win > 0).map(e => e.before / e.win);
+        if (!at.length) return null;
+        const min = Math.min(...at);
+        return { at: min, thr: Math.max(CFG.THR_FLOOR, Math.floor((min - CFG.COMPACT_MARGIN) * 100 + 1e-9) / 100) };
+    }
+    // 舊版存的 60～85% 已經在壓縮點附近或之後：改用新的預設。thrSet＝使用者選的，thr＝實際用的
+    const opts = () => {
+        const o = Object.assign({}, OPT_DEF, load('opt', {})); if (!THR_OPTS.includes(o.thr)) o.thr = OPT_DEF.thr;
+        const cap = thrCap(); o.thrSet = o.thr; o.cap = cap; if (cap && cap.thr < o.thr) o.thr = cap.thr;
+        return o;
+    };
     const setOpt = (k, v) => { const o = load('opt', {}); o[k] = v; save('opt', o); render(); };
     PAGE.__ccmOpts = opts; // 測試用
     const effOnStop = o => (o.thr >= 0.85 ? 'draft' : o.onStop); // 85% 時剩下的空間來不及歸檔
@@ -766,7 +783,7 @@
         if (handleSuggest(cid, trunk)) return true;
         if (handleMeasure(cid, trunk)) return true;
         const info = contInfo(trunk);
-        if (!info) return false;
+        if (!info) return handleOver(cid, last);
         if (load('cont:' + cid, '') === info.uuid) return true; // 同一則回覆只回一次
         const ed = document.querySelector(SEL.input);
         if (!ed || ed.innerText.trim()) return true;           // 使用者在打字：不動
@@ -796,6 +813,25 @@
         const ed = document.querySelector(SEL.input);
         if (!ed || ed.innerText.trim()) return true;                  // 使用者在打字：不動
         TOOLS.meter.requestHandoff('suggest').then(ok => { if (ok) { save('sug:' + cid, sg.uuid); save('ahn', n + 1); } });
+        return true;
+    }
+
+    // ── 4c-2. 用量到停止門檻（v0.16.0，使用者定案 2026-12-16）：Claude 沒寫任何標記也主動請它歸檔交接 ──
+    // 起因：63.3 萬被壓縮那次，Claude 沒寫〔建議交接〕，腳本只亮紅燈。自動交接關著時只亮燈、交接鈕「建議交接」。
+    // 只在「這個分頁親眼看到這一輪做完」時動手：打開一個早就超過門檻的對話串來看，不會突然送出交接請求。
+    // 每串一次；被壓縮、降到門檻以下後重新算。
+    const overSeen = {};   // cid → 打開時就已經做完的那一則
+    function handleOver(cid, last) {
+        const L = state.last, o = opts();
+        const done = last && last.sender === 'assistant' && NORMAL_STOP.includes(last.stop_reason) && state.live !== 'running';
+        if (!(cid in overSeen)) overSeen[cid] = done ? last.uuid : '';
+        if (L.pct < o.thr) { if (load('over:' + cid, 0)) save('over:' + cid, 0); return false; }
+        if (!done || last.uuid === overSeen[cid] || !autoHandoffOn(o) || load('over:' + cid, 0) || load('await:' + cid, 0)) return false;
+        const ed = document.querySelector(SEL.input);
+        if (!ed || ed.innerText.trim()) return true;           // 使用者在打字：不動
+        save('over:' + cid, 1);
+        TOOLS.meter.requestHandoff('over', '原因：用量 ' + P(L.pct) + '% 已到停止門檻 ' + P(o.thr) + '%。還在等使用者回答的問題寫進交接，到新對話串再問。')
+            .then(ok => { if (ok) save('ahn', load('ahn', 0) + 1); else save('over:' + cid, 0); });
         return true;
     }
 
@@ -874,7 +910,7 @@
         // v0.15.1：標籤固定寬、只放百分比（使用者：跟交接鈕一樣大）。原本接在後面的補充字改放提示：
         // 建議換串另有藍色外框、自動暫停另有底部燈帶流光
         setTxt(Math.round(L.pct * 100) + '%');
-        const extra = [L.switchWorth ? 'Claude 建議換串' : '', isPaused() ? '自動觸發已暫停' : gate() === 'stale' ? '不自動（超過 ' + CFG.STALE_DAYS + ' 天）' : ''].filter(Boolean);
+        const extra = [L.over ? '已到停止門檻，該歸檔交接了' : '', L.switchWorth ? 'Claude 建議換串' : '', isPaused() ? '自動觸發已暫停' : gate() === 'stale' ? '不自動（超過 ' + CFG.STALE_DAYS + ' 天）' : ''].filter(Boolean);
         el.title = (extra.length ? extra.join('・') + '\n' : '') + '點一下看詳細資料';
         paint(L.pct >= opts().thr ? 'high' : L.pct >= CFG.WARN_PCT ? 'warn' : L.switchWorth ? 'sug' : 'normal');
         renderStrip(L.pct >= opts().thr ? 'red' : L.pct >= CFG.WARN_PCT ? 'yellow' : L.switchWorth ? 'blue' : null);
@@ -1139,8 +1175,9 @@
         // 自動續做
         // v0.15.4：不再是獨立一段（沒有標題、分隔線），接在「自動觸發」底下；class 留著給測試找
         const s1 = uiDiv('ccm-sec-cont');
-        s1.append(uiDiv('ccm-ui-label', '停止門檻'), uiSmall('Claude 寫〔續做〕時，用量加上下一批的預估超過這條線就停止自動續做；黃燈、紅燈也照這條線。約 80% 會被自動壓縮，停下後還要留歸檔交接的空間'));
-        const t = uiDiv('ccm-ui-gap ccm-ui-ctl'); t.append(seg(THR_OPTS.map(v => [v, Math.round(v * 100) + '%']), o.thr, v => setOpt('thr', v))); s1.append(t);
+        s1.append(uiDiv('ccm-ui-label', '停止門檻'), uiSmall('用量到這條線就亮紅燈、請 Claude 歸檔交接（自動交接開著時）；自動續做加上下一批會超過也停。實測約 63% 就會被自動壓縮，要留歸檔交接的空間'));
+        const t = uiDiv('ccm-ui-gap ccm-ui-ctl'); t.append(seg(THR_OPTS.map(v => [v, Math.round(v * 100) + '%']), o.thrSet, v => setOpt('thr', v))); s1.append(t);
+        if (o.cap && o.thr < o.thrSet) s1.append(uiSmall('這台實測過 ' + P(o.cap.at) + '% 就被壓縮，實際用 ' + P(o.thr) + '%', true));
         s1.append(uiDiv('ccm-ui-label', '停下來時'), uiSmall('到門檻、連續自動 ' + CFG.CONT_MAX + ' 次時，請 Claude 做到哪裡再停'));
         const u = uiDiv('ccm-ui-gap ccm-ui-ctl'); u.append(seg([['draft', '只記草稿'], ['archive', '先歸檔'], ['handoff', '歸檔交接']], effOnStop(o), v => setOpt('onStop', v), null, 4)); s1.append(u); // 4 欄對齊上面的門檻
         out.push(s1);
@@ -1149,7 +1186,7 @@
         const n = load('ahn', 0), canH = effOnStop(o) === 'handoff';
         const st = !o.autoHandoff || !canH ? '沒有開啟' : '已自動交接 ' + n + ' 次';
         s2.append(uiHead('自動交接', st, toggle(o.autoHandoff && canH, !canH, v => setOpt('autoHandoff', v), '自動交接')));
-        s2.append(canH ? uiSmall('Claude 寫〔建議交接〕或自動續做停下時，自動請它歸檔交接；〔交接就緒〕出來後不管開關都會自動開新串')
+        s2.append(canH ? uiSmall('用量到停止門檻、Claude 寫〔建議交接〕或自動續做停下時，自動請它歸檔交接；〔交接就緒〕出來後不管開關都會自動開新串')
                        : uiSmall('「停下來時」選「歸檔交接」才能自動交接', true));
         // v0.9.0：手動強制換串（Claude 寫不了〔交接就緒〕時的退路）
         const fr = uiDiv('ccm-ui-row');
@@ -1201,7 +1238,7 @@
         if (panel) { const ed = document.querySelector(SEL.input); const t = !!(ed && ed.innerText.trim()); if (t !== panel.__typing) { panel.__typing = t; renderPanel(); } }
     }, 500);
 
-    // ── 7. 視窗底部燈帶（Z-Library 工具箱的底部燈帶同一套做法）：紅 ≥80% > 黃 ≥70% > 藍 建議換串，一直呼吸 ──
+    // ── 7. 視窗底部燈帶（Z-Library 工具箱的底部燈帶同一套做法）：紅 ≥停止門檻 > 黃 ≥WARN_PCT > 藍 建議換串，一直呼吸 ──
     // 外層只管淡入淡出、內層只管上色與呼吸：呼吸會動 opacity，跟淡入淡出放同一個元素會互相打架。
     const STRIP = {
         blue:   { color: '#2979FF', white: 0.4,  alpha: 0.65 },
@@ -2149,7 +2186,7 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
     if (old) return;
     const M = TOOLS.meter, ready = !!(M && M.state.handoffText);
     const waiting = !!(M && M.isWaiting());
-    const sug = !!(M && M.state.last && M.state.last.switchWorth); // Claude 寫了〔建議交接〕（v0.4.0）
+    const sug = !!(M && M.state.last && (M.state.last.switchWorth || M.state.last.over)); // Claude 寫了〔建議交接〕（v0.4.0）
     // v0.15.1：照 03 第㉒節「字放不下就改短」，狀態文字都在 4 個字以內，按鈕固定寬（--ccm-pill-w）
     const label = running ? '交接中…' : ready ? '可交接' : waiting ? '準備中…' : sug ? '建議交接' : '交接';
     const tip = running ? HO_TIP.running : ready ? HO_TIP.ready : waiting ? HO_TIP.waiting : HO_TIP.normal;
