@@ -3,7 +3,7 @@
 // @name:en      Claude Chat Tools
 // @name:zh-TW   Claude 對話工具
 // @namespace    https://github.com/bgtsai/claude-chat-tools
-// @version      0.19.2
+// @version      0.20.0
 // @description  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）
 // @description:en  Tools for claude.ai: context usage in the header, a grid view of /context, automatic handoff to a new chat, and a countdown until your usage limit resets
 // @description:zh-TW  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）
@@ -46,7 +46,7 @@
         return true;
     })()) return;
 
-    const TOOLS_VERSION = '0.19.2';
+    const TOOLS_VERSION = '0.20.0';
     const TOOLS = {}; // 模組之間的介面：handover.run（交接模組）、meter（用量模組的 state 與設定）
     // ════════ 介面語言（v0.17.0）════════
     // 程式裡照常寫中文，用 tr('中文') 包起來；EN 是唯一的英文對照表，{n} 這類是要填的值。少了翻譯就顯示中文，tests/test_i18n.js 會擋下來。
@@ -132,10 +132,8 @@
         '點一下看詳細資料': 'Click for details',
         '這串已交接（標題開頭是 (old)），腳本在這裡不會自動做任何事；把 (old) 拿掉就恢復。': 'This chat was handed off (its title starts with (old)), so the script does nothing on its own here. Remove (old) to turn it back on.',
         '（{n}%）': ' ({n}%)',
-        'Claude 的建議：': 'Claude\'s advice: ',
-        '建議換串': 'start a new chat',
-        '沒有建議': 'none',
-        '換新對話串約 {n} 輪後回本（公式估計）': 'A new chat pays off after about {n} turns (estimate)',
+        '目前狀態：': 'Status: ',
+        '已到停止門檻': 'reached the stop threshold',
         '用量來源：': 'Source: ',
         '（{n} 則訊息前）': ' (messages since then: {n})',
         '估算參數：固定部分 F {f}・係數 k {k}': 'Estimate: fixed part F {f} · factor k {k}',
@@ -366,10 +364,6 @@
         DEFAULT_FIXED: 135000,        // F：/context 總量 − 訊息
         DEFAULT_K: 1.82,              // k：/context 的訊息 ÷ 對話樹估算
         DEFAULT_WINDOW: 1000000,      // 上下文視窗（/context 的「/ 1m」）
-        RULES_R: 42000,               // R：新對話串要讀的規則
-        HANDOFF_H: 5000,              // H：交接內容
-        WORK_W: 40000,                // W：新對話串要重讀的工作資料
-        K_READ: 0.05, K_WRITE: 2,     // 快取讀取／寫入相對正常價的比例（Opus 5.5、快取保留 1 小時；2026-12-16 查官方價，換模型要重查）
         // v0.16.0：實際壓縮點約 64 萬（2026-12-16 伺服器用量 63.3 萬的下一輪就壓縮；可能是 80 萬的 80%），不是先前推論的 78 萬
         WARN_PCT: 0.45,               // 開始提醒的用量（黃）
         HIGH_PCT: 0.50,               // 停止門檻的預設（紅）：64 萬 − 歸檔交接約 10 萬 − 緩衝 4 萬
@@ -795,8 +789,6 @@
         const win = su ? su.max : winEst;
         const lastCompactAll = su && !doubt ? logServerCompaction(cid, trunk, su, estNow, k, prevSu, verdict) : su ? (state.last && state.last.cid === cid ? state.last.lastCompact : null) : lastCompact;
 
-        const B = fixed + CFG.RULES_R + CFG.HANDOFF_H + CFG.WORK_W;
-        const nStar = C > B ? (CFG.K_WRITE * B) / (CFG.K_READ * (C - B)) : Infinity;
         const pct = C / win;
         // v0.4.0：要不要換串由 Claude 判斷（腳本不知道下一階段要做多少）；舊版用寫死的「下一階段 15 輪」≥ N*，約 42% 就亮，不準（使用者定案 2026-11-13）
         const sug = suggestOf(trunk);
@@ -805,7 +797,7 @@
         state.last = { cid, t: Date.now(), C: Math.round(C), pct, win, fixed: Math.round(fixed), k: +k.toFixed(3), estNow: Math.round(estNow), msgs: trunk.length,
             calib: calib ? { total: calib.total, messages: calib.messages, idx: calib.idx, ago: trunk.length - 1 - calib.idx } : null,
             compacted: kc.compacted, kSrc: calib ? kc.src : '', lastCompact: lastCompactAll, server: !!su, doubt, Cest: Math.round(Cest),
-            source: doubt ? '估算（伺服器這次的數字異常）' : su ? '伺服器實際用量（每輪讀）' : calib ? '此對話串的 /context' : (g ? '其他對話串的校正' : '預設值'), B: Math.round(B), nStar, switchWorth, suggest: sug ? sug.reason : '' };
+            source: doubt ? '估算（伺服器這次的數字異常）' : su ? '伺服器實際用量（每輪讀）' : calib ? '此對話串的 /context' : (g ? '其他對話串的校正' : '預設值'), switchWorth, suggest: sug ? sug.reason : '' };
         readOwner(cid, trunk, estNow);
         const ci = contInfo(trunk);
         state.last.autoN = autoCount(trunk);
@@ -1702,10 +1694,10 @@
         if (L) {
             parts.push(row(man(L.C) + ' / ' + man(L.win) + tr('（{n}%）', { n: Math.round(L.pct * 100) }), 'font-weight:600'));
             const j = document.createElement('div'); j.className = 'ccm-ui-gap';
-            // v0.4.0：結論由 Claude 判斷（〔建議交接〕那一行）；回本輪數只是公式估計，留著當參考
-            j.append(tr('Claude 的建議：'), Object.assign(document.createElement('b'), { textContent: L.switchWorth ? tr('建議換串') : tr('沒有建議') }));
+            // v0.20.0（使用者定案 2026-12-17）：只寫一個狀態。Claude 寫了〔建議交接〕最優先（後面接它的理由，回本次數也在裡面），
+            // 沒寫但已到停止門檻就照實寫，其他一律「--」。換新對話串要多久回本由 Claude 算：腳本不知道下一階段多大，也不知道新串開場會用多少
+            j.append(tr('目前狀態：'), Object.assign(document.createElement('b'), { className: 'ccm-state', textContent: L.switchWorth ? tr('Claude 建議換串') : L.over ? tr('已到停止門檻') : '--' }));
             if (L.suggest) j.append(document.createElement('br'), L.suggest);
-            j.append(document.createElement('br'), tr('換新對話串約 {n} 輪後回本（公式估計）', { n: isFinite(L.nStar) ? Math.ceil(L.nStar) : '—' }));
             parts.push(j);
             const basis = row('', '', 'ccm-ui-basis');
             // v0.14.2：讀到伺服器實際用量時，F／k 是估算用的參數，跟顯示的數字無關，不列
