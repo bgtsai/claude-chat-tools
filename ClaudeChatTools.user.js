@@ -3,7 +3,7 @@
 // @name:en      Claude Chat Tools
 // @name:zh-TW   Claude 對話工具
 // @namespace    https://github.com/bgtsai/claude-chat-tools
-// @version      0.19.0
+// @version      0.19.1
 // @description  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）
 // @description:en  Tools for claude.ai: context usage in the header, a grid view of /context, automatic handoff to a new chat, and a countdown until your usage limit resets
 // @description:zh-TW  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）
@@ -46,7 +46,7 @@
         return true;
     })()) return;
 
-    const TOOLS_VERSION = '0.19.0';
+    const TOOLS_VERSION = '0.19.1';
     const TOOLS = {}; // 模組之間的介面：handover.run（交接模組）、meter（用量模組的 state 與設定）
     // ════════ 介面語言（v0.17.0）════════
     // 程式裡照常寫中文，用 tr('中文') 包起來；EN 是唯一的英文對照表，{n} 這類是要填的值。少了翻譯就顯示中文，tests/test_i18n.js 會擋下來。
@@ -310,6 +310,11 @@
         '帳號/私人 repo 名稱': 'owner/private-repo',
         'GitHub 權杖（Contents 讀寫）': 'GitHub token (Contents read and write)',
         '產生權杖': 'Create a token',
+        '讓你的每個瀏覽器用同一套設定。設定存在你自己的 GitHub 私人 repo，不會傳給腳本作者或其他人。不設定也能正常使用。': 'Use the same settings in all your browsers. They are stored in your own private GitHub repo and never sent to the script author or anyone else. The script works fine without this.',
+        '建立私人 repo': 'Create a private repo',
+        '：名稱和「私人」已填好，按建立': ': the name and Private are already filled in, just create it',
+        '：在 Repository access 選「Only select repositories」，再選剛才的 repo，產生後複製': ': under Repository access, pick Only select repositories and choose that repo, then generate and copy it',
+        '把 repo 名稱和權杖填在下面，按連線。其他瀏覽器填同一組': 'Enter the repo name and the token below and press Connect. Use the same ones in your other browsers',
         '連線中': 'Wait…',
         '連線': 'Connect',
         '請填 repo 與權杖': 'Enter the repo and the token',
@@ -1227,8 +1232,8 @@
         const s = uiDiv('ccm-ui-sec ccm-sec-sync'), cfg = syncCfg(), st = syncStat();
         const t = st.okAt ? new Date(st.okAt) : null, hm = t ? String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0') : '';
         s.append(uiHead(tr('設定同步'), !cfg ? tr('沒有開啟') : st.error ? tr('同步失敗') : tr('已同步 {t}', { t: hm })));
-        s.append(uiSmall(tr('門檻、停下來時、自動交接、語言、暫停會跟其他瀏覽器一致；自動允許授權不同步')));
         if (cfg) {
+            s.append(uiSmall(tr('門檻、停下來時、自動交接、語言、暫停會跟其他瀏覽器一致；自動允許授權不同步')));
             if (st.error) s.append(uiSmall(syncText(st.error), true));
             s.append(uiSmall(cfg.repo + ' · ' + cfg.token.slice(0, 4) + '…' + cfg.token.slice(-4)));
             const r = uiDiv('ccm-ui-gap ccm-ui-ctl ccm-sync-btns'); r.append(uiBtn(tr('立即同步'), 'ccm-sync-now', () => syncNow()), uiBtn(tr('停止同步'), 'ccm-sync-stop', syncStop)); s.append(r);
@@ -1241,12 +1246,18 @@
         }
         const F = syncForm;
         F.repo.placeholder = tr('帳號/私人 repo 名稱'); F.token.placeholder = tr('GitHub 權杖（Contents 讀寫）');
+        // v0.19.1：還沒連線時寫清楚資料存在哪、要準備什麼（使用者 2026-12-16：別人看到兩個空欄位不會知道要做什麼）
+        const link = (txt, href) => { const a = document.createElement('a'); a.className = 'ccm-ui-link'; a.textContent = txt; a.href = href; a.target = '_blank'; a.rel = 'noopener noreferrer'; return a; };
+        const step = (n, ...x) => { const d = uiDiv('ccm-ui-small ccm-sync-step'), t = document.createElement('div'); t.append(...x); d.append(uiDiv('', n + '.'), t); return d; };
+        s.append(uiSmall(tr('讓你的每個瀏覽器用同一套設定。設定存在你自己的 GitHub 私人 repo，不會傳給腳本作者或其他人。不設定也能正常使用。')),
+            step(1, link(tr('建立私人 repo'), 'https://github.com/new?name=claude-chat-tools-data&description=Claude+Chat+Tools+sync+data&visibility=private'), tr('：名稱和「私人」已填好，按建立')),
+            step(2, link(tr('產生權杖'), 'https://github.com/settings/personal-access-tokens/new?name=Claude+Chat+Tools+sync&expires_in=none&contents=write'), tr('：在 Repository access 選「Only select repositories」，再選剛才的 repo，產生後複製')),
+            step(3, tr('把 repo 名稱和權杖填在下面，按連線。其他瀏覽器填同一組')));
         F.repo.setAttribute('aria-label', F.repo.placeholder); F.token.setAttribute('aria-label', F.token.placeholder);
         s.append(F.repo, F.token);
         if (F.msg) s.append(uiSmall(F.msg, true));
-        const row = uiDiv('ccm-ui-row'), a = document.createElement('a'); a.className = 'ccm-ui-link'; a.textContent = tr('產生權杖'); a.target = '_blank'; a.rel = 'noopener noreferrer';
-        a.href = 'https://github.com/settings/personal-access-tokens/new?name=Claude+Chat+Tools+sync&expires_in=none&contents=write';
-        row.append(a, uiBtn(F.busy ? tr('連線中') : tr('連線'), 'ccm-sync-go', async () => {
+        const row = uiDiv('ccm-ui-gap ccm-ui-ctl');
+        row.append(uiBtn(F.busy ? tr('連線中') : tr('連線'), 'ccm-sync-go', async () => {
             if (F.busy) return;
             const repo = parseRepo(F.repo.value), token = F.token.value.trim();
             if (!repo || !token) { F.msg = tr('請填 repo 與權杖'); renderPanel(); return; }
@@ -1610,6 +1621,9 @@
 /* v0.15.2：文字靠左、控制項靠右（開關、按鈕、分段選項都一樣）——設定清單的慣例，讀的人左邊看說明、右邊找操作 */
 .ccm-panel .ccm-ui-ctl{display:flex;justify-content:flex-end}
 .ccm-panel .ccm-sync-btns{gap:var(--ccm-s2)}
+.ccm-panel .ccm-sync-step{display:flex;gap:var(--ccm-s1)}
+.ccm-panel .ccm-sync-step>div:first-child{flex:0 0 1.1em}
+.ccm-panel .ccm-sync-step .ccm-ui-link{margin:0;color:var(--ccm-fg)}
 .ccm-panel .ccm-ui-input{display:block;box-sizing:border-box;width:100%;height:var(--ccm-h);margin-top:var(--ccm-s2);padding:0 var(--ccm-s2);border:1px solid var(--ccm-line);border-radius:var(--ccm-r);background:var(--ccm-base);color:inherit;font:inherit;font-size:var(--ccm-fs-sm)}
 @media (prefers-reduced-motion:reduce){.ccm-ui,.ccm-ui *{transition:none!important}}
 `;
