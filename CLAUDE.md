@@ -29,7 +29,8 @@ claude.ai 的 Tampermonkey 腳本，只有一個檔案 `ClaudeChatTools.user.js`
 - `handleOver()` 只在「這個分頁親眼看到那一輪做完」時代送交接，打開早就超過門檻的舊串不會突然送出。
 - 設定同步（v0.19.0）：只同步 `SYNC_OK` 列的項目，逐項比 `ccm:optAt` 的時間；新設定要同步就加進 `SYNC_OK`，由 `setOpt` 自動記時間。自動動作一律用 `autoLock()`（搶鎖＋先抓一次設定＋再過總閘），不要直接用 `takeLock()`。權杖只放 GM 儲存，localStorage 網頁讀得到。`autoAllow` 不能同步。
 - 同步的設定步驟寫在三處，改一處要一起改：面板 `syncSection()`、兩份 README 的「設定同步」。面板加了一段之後，`docs/` 的兩張截圖要重拍。
-- 壓縮紀錄（v0.19.0）：先標 `wait`，對話往下走後再讀一次還是低才算數（伺服器會短暫回偏低的數字）；換分支不記；讀到用量後又長超過 5%（`grow`）的不拿來定門檻；沒有 `grow` 的舊紀錄不會把門檻壓到預設以下。
+- 壓縮紀錄（v0.19.2）：只認 `context_usage.after_boundary`（壓縮分界的 uuid）換了一個，不用「用量少多少」猜；換分支不記；舊版留下、標 `wait` 的紀錄不採用；讀到用量後又長超過 5%（`grow`）的不拿來定門檻；沒有 `grow` 的舊紀錄不會把門檻壓到預設以下。
+- 用量讀數異常（v0.19.2，`judgeUsage()`）：讀到 0、或沒換分界卻少 30% 以上，就用「上次正常值＋新增估算」，重讀最多 3 次，`state.last.doubt` 為真時不做自動動作、不存 `su:<cid>`。同樣偏低走完一輪就採用（0 除外）。
 - 設定與狀態在 localStorage `ccm:` 前綴。查問題先看 `ccm:opt`（設定）、`ccm:compactLog`（每次壓縮前的用量）、`await:<cid>`（在等交接）、`over:<cid>`（到門檻已代送過）。
 
 ## Claude 這邊怎麼配合
@@ -45,6 +46,7 @@ claude.ai 的 Tampermonkey 腳本，只有一個檔案 `ClaudeChatTools.user.js`
 - 測還沒轉正的版本：把 `tests/` 與 `dev` 的腳本複製到同一個暫存資料夾再跑。
 - `test_browsers.py`（兩個瀏覽器同開一串）一定同時用 Chromium 與 Firefox，約 2 分半；壞版 13 個。
 - `test_sync.py`（設定同步，假的 GitHub）一定同時用 Chromium 與 Firefox，約 2 分鐘；壞版 18 個。
+- `test_usage_guard.py`（用量讀數異常與壓縮分界）約 4 分半；壞版 12 個。
 - 要並行：把 `tests/` 複製到別的資料夾、`8767` 換成別的埠號，每份各開自己的 server.py。
 - 只跑一個引擎：多數支援 `ENGINES=chromium`；`test_gate.py`、`test_resume.py` 把引擎名接在腳本路徑後面；`test.py`、`test_ui.py`、`test_tag.py`、`test_cool.py`、`test_auto.py`、`test_grid.py` 固定兩個引擎。
 - 沒有 Firefox：`python3 -m playwright install firefox`。

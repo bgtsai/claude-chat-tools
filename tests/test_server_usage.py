@@ -7,7 +7,7 @@ MUT={
  'no_server':[('        const su = await serverUsage(cid);','        const su = null;')],
  'no_taglist':[("            if (!sid) {\n                const r = await origFetch('/v1/code/sessions?tags='","            if (false) {\n                const r = await origFetch('/v1/code/sessions?tags='")],
  'no_skip_ctx':[('&& !(state.last && state.last.server)) maybeAutoContext','&& true) maybeAutoContext')],
- 'no_server_log':[('        const lastCompactAll = su ? logServerCompaction(cid, trunk, su) : lastCompact;','        const lastCompactAll = lastCompact;')],
+ 'no_server_log':[("        if (verdict === 'compact') {",'        if (false) {')],
 }
 if len(sys.argv)>2:
     for a,b in MUT[sys.argv[2]]: assert SRC.count(a)==1,a; SRC=SRC.replace(a,b)
@@ -19,7 +19,7 @@ def T(*ms):
         out.append({"uuid":"u%d"%i,"parent_message_uuid":prev,"sender":snd,"content":c,"attachments":[]});prev="u%d"%i
     return {"current_leaf_message_uuid":prev,"chat_messages":out}
 def post(path,body): urllib.request.urlopen(urllib.request.Request(BASE+path,data=(body if isinstance(body,str) else json.dumps(body)).encode(),method='POST')).read()
-SESS=lambda used:{"response_shape":{"id":"cse_TEST","external_metadata":{"context_usage":{"max_tokens":1000000,"used_tokens":used}}}}
+SESS=lambda used,b=None:{"response_shape":{"id":"cse_TEST","external_metadata":{"context_usage":{"max_tokens":1000000,"used_tokens":used,**({"after_boundary":b} if b else {})}}}}
 res={}
 def chk(k,v,info=''): res[k]=res.get(k,True) and bool(v); print('  ','PASS' if v else 'FAIL',k,info)
 def page(p,name,tree,sess=None,slist=None,q=''):
@@ -41,8 +41,8 @@ with sync_playwright() as p:
     chk('有伺服器用量就不送 /context',sent(pg)==[],sent(pg))
     pg.click('#ccm-badge');pg.wait_for_timeout(300)
     chk('面板寫來源','伺服器實際用量' in pg.inner_text('.ccm-panel'))
-    # 3. 伺服器用量掉 30% 以上＝壓縮過 → 記進 compactLog
-    post('/sess',SESS(205000));poke(pg)
+    # 3. 壓縮分界換了（v0.19.2）→ 記進 compactLog
+    post('/sess',SESS(205000,'B1'));poke(pg)
     lg=pg.evaluate("JSON.parse(localStorage.getItem('ccm:compactLog')||'[]')")
     chk('伺服器用量記壓縮',len(lg)==1 and lg[0]['before']==612345 and lg[0]['after']==205000 and lg[0].get('src')=='伺服器',lg)
     poke(pg)
