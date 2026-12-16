@@ -1,6 +1,6 @@
 # claude-chat-tools（Claude 對話工具）
 
-claude.ai 的 Tampermonkey 腳本，只有一個檔案 `ClaudeChatTools.user.js`；功能說明看 README。
+claude.ai 的 Tampermonkey 腳本，只有一個檔案 `ClaudeChatTools.user.js`；功能說明看 README（英文）與 README.zh-TW.md。
 各版本的開發紀錄由維護者另外保存，不在這個公開 repo。這份只放現況。
 
 ## 現況（2026-12-16）
@@ -11,8 +11,14 @@ claude.ai 的 Tampermonkey 腳本，只有一個檔案 `ClaudeChatTools.user.js`
 ## 改版流程
 1. 不直接改 `main`：先在 `dev` 分支改、測完，使用者同意才轉正。從完整的 clone 開始（不要淺層 clone）。
 2. claude.ai 上的除錯版只能由使用者從 Tampermonkey 選單啟動，Claude 不能自己啟動，也不要繞過。測完由 Claude 結束除錯，並提醒使用者重新整理。
-3. 改了腳本認的格式（`CONT_RE`、`READY_RE`、`SUG_RE`、`MEASURE_RE`），`rules/claude-rules.zh-TW.md` 要一起改。
+3. 改了腳本認的格式（`CONT_RE`、`READY_RE`、`SUG_RE`、`MEASURE_RE`、`TAG_RE`，英文版加 `_EN`），`rules/` 的中英兩份要一起改，並跑 `tests/test_i18n.js`。中文格式已經有人在用，一個字都不要改。
 4. 這個 repo 是公開的：不要寫進私人 repo 的名稱、個人的工作流程或對話串名稱。
+
+## 中英文（v0.17.0）
+- 程式裡照常寫中文，用 `tr('中文')` 包起來；英文只維護在 `EN` 一張表。`tests/test_i18n.js` 會抓漏包、漏翻、`{n}` 兩邊不一致。
+- 語言用 `TOOLS.lang()` 當場判斷，不要在載入時存成常數（document-start 還讀不到網頁語言，使用者也會切換）。
+- 兩種語言的固定格式永遠都認得，只有腳本送出的文字跟著介面語言。
+- 按鈕是固定寬度，英文字要短；改了面板的字就跑 `tests/test_en.py`，它會抓截斷。
 
 ## 結構
 - 模組之間用外層的 `TOOLS`：`TOOLS.meter`（用量：state、opts、load/save、requestHandoff）、`TOOLS.handover.run(text, {auto})`、`TOOLS.cooldown`（翻頁鐘）、`TOOLS.hdr()`（找頁首的標題與 ⋯；claude.ai 改版掛不上時先看這裡）。
@@ -23,7 +29,7 @@ claude.ai 的 Tampermonkey 腳本，只有一個檔案 `ClaudeChatTools.user.js`
 - 設定與狀態在 localStorage `ccm:` 前綴。查問題先看 `ccm:opt`（設定）、`ccm:compactLog`（每次壓縮前的用量）、`await:<cid>`（在等交接）、`over:<cid>`（到門檻已代送過）。
 
 ## Claude 這邊怎麼配合
-腳本認的格式與使用時機都在 `rules/claude-rules.zh-TW.md`，那一份是給所有使用者的通用版。使用者自己另外有約定時，以他的為準。
+腳本認的格式與使用時機都在 `rules/`（`claude-rules.zh-TW.md`、`claude-rules.en.md`），那兩份是給所有使用者的通用版。使用者自己另外有約定時，以他的為準。
 
 ## 待辦與還沒驗的
 - 換串成本實測（交接前後量新舊串的工具呼叫成本）還沒做。

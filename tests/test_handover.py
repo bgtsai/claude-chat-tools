@@ -8,7 +8,7 @@ SCRIPT = (ROOT.parent / 'ClaudeChatTools.user.js').read_text(encoding='utf-8')
 MOCK = (ROOT / 'mock_handover.html').read_text(encoding='utf-8')
 SHOTS = ROOT / 'shots'; SHOTS.mkdir(exist_ok=True)
 OLD = 'https://claude.ai/chat/c5d4d1cb-b313-4674-be05-527b63d04d61'
-CLIP = '請 clone GitHub repo bgtsai/claude-knowledge-base\n第二行說明\n第三行\n讀完 01 之後：接續 X 專案'
+CLIP = '請 clone GitHub repo example/notes\n第二行說明\n第三行\n讀完之後：接續 X 專案'
 
 results = []
 def check(name, cond, detail=''):
