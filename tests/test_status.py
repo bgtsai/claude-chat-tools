@@ -1,12 +1,13 @@
-# v0.20.0：面板的「目前狀態」：Claude 建議換串 ＞ 已到停止門檻 ＞ --；不再顯示公式估的回本輪數。
+# v0.20.0：面板的「目前狀態」：Claude 建議換串 ＞ 已到停止門檻 ＞ 快到停止門檻（黃燈）＞ 正常；不再顯示公式估的回本輪數。
 # 用法：python3 test_status.py ../ClaudeChatTools.user.js [壞版名稱]（先 python3 server.py &；ENGINES=chromium 只跑一個）
 import json,os,sys,urllib.request
 from playwright.sync_api import sync_playwright
 SRC=open(sys.argv[1],encoding='utf-8').read()
 MUT={
- 'order':[("L.switchWorth ? tr('Claude 建議換串') : L.over ? tr('已到停止門檻') : '--'","L.over ? tr('已到停止門檻') : L.switchWorth ? tr('Claude 建議換串') : '--'")],
- 'no_over':[("L.over ? tr('已到停止門檻') : '--'","'--'")],
+ 'order':[("L.switchWorth ? tr('Claude 建議換串') : L.over ? tr('已到停止門檻')","L.over ? tr('已到停止門檻') : L.switchWorth ? tr('Claude 建議換串')")],
+ 'no_over':[("L.over ? tr('已到停止門檻') : L.pct","L.pct")],
  'yellow_over':[("state.last.over = pct >= opts().thr;","state.last.over = pct >= CFG.WARN_PCT;")],
+ 'no_yellow':[("L.pct >= CFG.WARN_PCT ? tr('快到停止門檻') : tr('正常')","tr('正常')")],
  'no_reason':[("if (L.suggest) j.append(","if (false) j.append(")],
 }
 if len(sys.argv)>2:
@@ -26,8 +27,8 @@ with sync_playwright() as p:
     print(name);br=getattr(p,name).launch()
     for lang in ('zh','en'):
       for k,txt,used,opt,want in [
-        ('平常','好了。',300000,{},('--','--')),
-        ('黃燈、沒建議','好了。',470000,{},('--','--')),
+        ('平常','好了。',300000,{},('正常','normal')),
+        ('黃燈、沒建議','好了。',470000,{},('快到停止門檻','near the stop threshold')),
         ('紅燈、沒建議','好了。',520000,{},('已到停止門檻','reached the stop threshold')),
         ('門檻選 40%、用量 42%','好了。',420000,{'thr':0.4},('已到停止門檻','reached the stop threshold')),
         ('有建議、不亮紅燈',SUG,300000,{},('Claude 建議換串','Claude suggests a new chat')),
