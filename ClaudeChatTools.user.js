@@ -3,7 +3,7 @@
 // @name:en      Claude Chat Tools
 // @name:zh-TW   Claude 對話工具
 // @namespace    https://github.com/bgtsai/claude-chat-tools
-// @version      0.21.0
+// @version      0.22.1
 // @description  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）
 // @description:en  Tools for claude.ai: context usage in the header, a grid view of /context, automatic handoff to a new chat, and a countdown until your usage limit resets
 // @description:zh-TW  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）
@@ -46,7 +46,7 @@
         return true;
     })()) return;
 
-    const TOOLS_VERSION = '0.21.0';
+    const TOOLS_VERSION = '0.22.1';
     const TOOLS = {}; // 模組之間的介面：handover.run（交接模組）、meter（用量模組的 state 與設定）
     // ════════ 介面語言（v0.17.0）════════
     // 程式裡照常寫中文，用 tr('中文') 包起來；EN 是唯一的英文對照表，{n} 這類是要填的值。少了翻譯就顯示中文，tests/test_i18n.js 會擋下來。
@@ -4053,8 +4053,9 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
         // 授權卡可能是固定定位：offsetParent 會是 null，改用 getClientRects
         const shown = (b) => b && !b.disabled && b.getClientRects().length > 0;
         const DENY_SEL = 'button[aria-keyshortcuts="Escape"]';
-        // v0.6.0：claude.ai 授權卡不接受 click() 也不接受模擬滑鼠（2026-11-14 實測：滑鼠 0.6 秒後卡片還在），只接受快捷鍵（卡片 aria-keyshortcuts：一律允許 Control+Shift+Enter、允許一次 Control+Enter）。
-        // 送一次、等 0.6 秒看卡片有沒有消失；沒消失就記「代按失敗」、不再重試這張卡（不檢查 isTrusted，事件照收）。
+        // 2026-11-14 實測（v0.6.0）：授權卡不接受 click()、也不接受模擬滑鼠（0.6 秒後卡片還在），只接受卡片上標的快捷鍵。
+        // 2026-12-17 使用者實測（v0.22.0）：結果相反，快捷鍵沒作用，等 4 秒後補點一次才有效。可能是網站規則改了。
+        // 所以兩種都留著：先送快捷鍵；4 秒後同一筆授權的原按鈕仍可操作，才補點一次。
         const gone = (box, pick) => !box.isConnected || !pick.isConnected || !shown(pick);
         const wait = (ms) => new Promise(r => setTimeout(r, ms));
         function keys(b) {
@@ -4065,9 +4066,11 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
             t.dispatchEvent(new KeyboardEvent('keydown', o)); t.dispatchEvent(new KeyboardEvent('keyup', o));
         }
         async function done(box, pick, cm, M) {
-            box.dataset.cctDone = '1';
+            const group = pick.closest('[data-approval-allow]');
+            const request = group?.dataset.approvalRequest;
+            box.dataset.cctDone = request || '1';
             // v0.19.0：按之前先抓一次設定，別的瀏覽器剛按了暫停就不按；記號拿掉，恢復後才會接著按
-            if (M.syncFresh) { await M.syncFresh(); if (!pick.isConnected) return; if (M.gate()) { delete box.dataset.cctDone; return; } }
+            if (M.syncFresh) { await M.syncFresh(); if (!pick.isConnected || request !== group?.dataset.approvalRequest) return; if (M.gate()) { delete box.dataset.cctDone; return; } }
             let up = box, what = '';
             // 往上找到第一段「不是按鈕」的文字（授權卡的說明，例如要讀哪個網站）
             for (let i = 0; up && i < 6 && !what; i++, up = up.parentElement) {
@@ -4077,8 +4080,17 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
             const name = label(pick);
             let how = '';
             try { keys(pick); } catch (e) { console.log(tr('[ClaudeChatTools] 自動允許失敗'), e); }
-            await wait(600);
+            await wait(4000);
             if (gone(box, pick)) how = tr('快捷鍵');
+            else if (request && group.dataset.approvalRequest === request && box.contains(pick)
+                && pick.closest('[data-approval-allow]') === group && label(pick) === name
+                && pick.getAttribute('aria-disabled') !== 'true' && pick.getAttribute('aria-busy') !== 'true'
+                && location.pathname.match(CHAT)?.[1] === cm[1] && M.opts().autoAllow
+                && !M.gate() && !M.otherHolds(cm[1]) && !M.otherBrowser(cm[1])) {
+                pick.click();
+                await wait(4000);
+                if (gone(box, pick)) how = 'click';
+            }
             const key = 'allowlog:' + cm[1], logs = M.load(key, []);
             const d = new Date(), hm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
             logs.push({ time: hm, what: name + tr('（{how}）：', { how: how || tr('代按失敗') }) + what.slice(0, 40) }); M.save(key, logs.slice(-50));
@@ -4093,7 +4105,7 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
             for (const g of document.querySelectorAll('[data-approval-allow]')) {
                 if (g.closest(OWN)) continue;
                 let box = g; for (let i = 0; box && i < 3 && !box.querySelector(DENY_SEL); i++) box = box.parentElement;
-                if (!box || !box.querySelector(DENY_SEL) || box.dataset.cctDone) continue;
+                if (!box || !box.querySelector(DENY_SEL) || box.dataset.cctDone === (g.dataset.approvalRequest || '1')) continue;
                 const lasting = (box.querySelector('[data-approval-lasting]') || {}).closest?.('button');
                 const pick = [lasting, box.querySelector('button[data-approval-primary]')].find(shown);
                 if (pick) done(box, pick, cm, M);
