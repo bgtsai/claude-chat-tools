@@ -39,7 +39,7 @@ Copy all of [rules/claude-rules.en.md](rules/claude-rules.en.md) to **one** of t
 | `CLAUDE.md` in the root of your repo | Loaded every time you work on that repo |
 | The first message of a chat | Trying it out. Paste it again in the new chat, or have Claude include it in the opening message |
 
-Then start a new chat and ask Claude to "write [Measure usage] test as the last line". If the script sends /context and then an `[Auto]` message, it works.
+Then start a new chat and ask Claude to "write [Measure usage] test as the last line". If the script then sends an `[Auto]` message, it works (it sends /context first when it cannot read the usage from the server).
 
 Use the rules file in the language of your interface. Formats written by Claude are recognized in both languages, but the script sends its own messages in the interface language.
 

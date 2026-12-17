@@ -7,6 +7,8 @@ MUT={
  'no_server':[('        const su = await serverUsage(cid);','        const su = null;')],
  'no_taglist':[("            if (!sid) {\n                const r = await origFetch('/v1/code/sessions?tags='","            if (false) {\n                const r = await origFetch('/v1/code/sessions?tags='")],
  'no_skip_ctx':[('&& !(state.last && state.last.server)) maybeAutoContext','&& true) maybeAutoContext')],
+ 'measure_ctx':[("        if (state.last && state.last.server) {\n            fillSend(","        if (false) {\n            fillSend(")],
+ 'measure_always':[("        if (state.last && state.last.server) {\n            fillSend(","        if (state.last) {\n            fillSend(")],
  'no_server_log':[("        if (verdict === 'compact') {",'        if (false) {')],
 }
 if len(sys.argv)>2:
@@ -51,6 +53,12 @@ with sync_playwright() as p:
     b,pg=page(p,name,work,{"id":"cse_TEST"});L=last(pg)
     chk('讀不到就用估算',L and not L['server'] and L['C']==L['Cest'],L and [L['C'],L.get('Cest')])
     chk('讀不到照舊自動 /context',sent(pg)==['/context'],sent(pg));b.close()
+    # 5. 〔量用量〕（v0.21.0）：讀得到就直接回、不送 /context、只回一次；讀不到才送 /context
+    mt=T(('human','開始做'),('assistant','好。\n〔量用量〕標記不對'))
+    b,pg=page(p,name,mt,SESS(333000));s0=sent(pg);poke(pg);s=sent(pg)
+    chk('〔量用量〕讀得到：直接回用量、不送 /context',len(s)==1 and s0==s and s[0].startswith('〔自動〕目前用量（Claude 要求）。') and '[ctx 33%・33.3萬' in s[0],s);b.close()
+    b,pg=page(p,name,mt,{"id":"cse_TEST"});s=sent(pg)
+    chk('〔量用量〕讀不到：照舊送 /context',s[:1]==['/context'],s);b.close()
     # 4. 頁面沒 GET 工作階段 → 用 tag bard-conversation:<cid> 查清單
     b,pg=page(p,name,work,SESS(333000),{"data":[{"id":"cse_TEST"}]},q='?nosess=1');L=last(pg)
     chk('沒攔到 id 時用 tag 查',L and L['C']==333000,L and L['C']);b.close()

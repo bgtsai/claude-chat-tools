@@ -28,7 +28,7 @@ Use these four only when needed. The first three must be the **very last line of
 [Measure usage] <reason>
 ```
 
-Use it right after the chat was compacted, or when the usage tag is clearly wrong. When `[Auto] Usage measured` or `[Auto] Measuring failed` arrives, give your conclusion in one or two lines. If you measured before starting work, act on the result.
+Use it when the usage tag is clearly wrong. When `[Auto] Current usage`, `[Auto] Usage measured` or `[Auto] Measuring failed` arrives, give your conclusion in one or two lines. If you measured before starting work, act on the result.
 
 ### 3. Suggest handoff: time for a new chat
 
