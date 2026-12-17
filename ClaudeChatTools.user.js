@@ -3,7 +3,7 @@
 // @name:en      Claude Chat Tools
 // @name:zh-TW   Claude 對話工具
 // @namespace    https://github.com/bgtsai/claude-chat-tools
-// @version      0.20.0
+// @version      0.20.1
 // @description  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）
 // @description:en  Tools for claude.ai: context usage in the header, a grid view of /context, automatic handoff to a new chat, and a countdown until your usage limit resets
 // @description:zh-TW  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）
@@ -46,7 +46,7 @@
         return true;
     })()) return;
 
-    const TOOLS_VERSION = '0.20.0';
+    const TOOLS_VERSION = '0.20.1';
     const TOOLS = {}; // 模組之間的介面：handover.run（交接模組）、meter（用量模組的 state 與設定）
     // ════════ 介面語言（v0.17.0）════════
     // 程式裡照常寫中文，用 tr('中文') 包起來；EN 是唯一的英文對照表，{n} 這類是要填的值。少了翻譯就顯示中文，tests/test_i18n.js 會擋下來。
@@ -134,6 +134,8 @@
         '（{n}%）': ' ({n}%)',
         '目前狀態：': 'Status: ',
         '已到停止門檻': 'reached the stop threshold',
+        '快到停止門檻': 'near the stop threshold',
+        '正常': 'normal',
         '用量來源：': 'Source: ',
         '（{n} 則訊息前）': ' (messages since then: {n})',
         '估算參數：固定部分 F {f}・係數 k {k}': 'Estimate: fixed part F {f} · factor k {k}',
@@ -1695,8 +1697,8 @@
             parts.push(row(man(L.C) + ' / ' + man(L.win) + tr('（{n}%）', { n: Math.round(L.pct * 100) }), 'font-weight:600'));
             const j = document.createElement('div'); j.className = 'ccm-ui-gap';
             // v0.20.0（使用者定案 2026-12-17）：只寫一個狀態。Claude 寫了〔建議交接〕最優先（後面接它的理由，回本次數也在裡面），
-            // 沒寫但已到停止門檻就照實寫，其他一律「--」。換新對話串要多久回本由 Claude 算：腳本不知道下一階段多大，也不知道新串開場會用多少
-            j.append(tr('目前狀態：'), Object.assign(document.createElement('b'), { className: 'ccm-state', textContent: L.switchWorth ? tr('Claude 建議換串') : L.over ? tr('已到停止門檻') : '--' }));
+            // 沒寫就跟著燈號：紅燈「已到停止門檻」、黃燈「快到停止門檻」、不亮燈「正常」（v0.20.1）。換新對話串要多久回本由 Claude 算：腳本不知道下一階段多大，也不知道新串開場會用多少
+            j.append(tr('目前狀態：'), Object.assign(document.createElement('b'), { className: 'ccm-state', textContent: L.switchWorth ? tr('Claude 建議換串') : L.over ? tr('已到停止門檻') : L.pct >= CFG.WARN_PCT ? tr('快到停止門檻') : tr('正常') }));
             if (L.suggest) j.append(document.createElement('br'), L.suggest);
             parts.push(j);
             const basis = row('', '', 'ccm-ui-basis');
