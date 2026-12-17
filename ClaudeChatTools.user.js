@@ -3,7 +3,7 @@
 // @name:en      Claude Chat Tools
 // @name:zh-TW   Claude 對話工具
 // @namespace    https://github.com/bgtsai/claude-chat-tools
-// @version      0.20.1
+// @version      0.21.0
 // @description  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）
 // @description:en  Tools for claude.ai: context usage in the header, a grid view of /context, automatic handoff to a new chat, and a countdown until your usage limit resets
 // @description:zh-TW  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）
@@ -46,7 +46,7 @@
         return true;
     })()) return;
 
-    const TOOLS_VERSION = '0.20.1';
+    const TOOLS_VERSION = '0.21.0';
     const TOOLS = {}; // 模組之間的介面：handover.run（交接模組）、meter（用量模組的 state 與設定）
     // ════════ 介面語言（v0.17.0）════════
     // 程式裡照常寫中文，用 tr('中文') 包起來；EN 是唯一的英文對照表，{n} 這類是要填的值。少了翻譯就顯示中文，tests/test_i18n.js 會擋下來。
@@ -110,6 +110,8 @@
         '自動續做': 'Auto-continue',
         '手動校正': 'manual',
         '已校正用量（{why}）。': 'Usage measured ({why}).',
+        '目前用量（{why}）。': 'Current usage ({why}).',
+        '回報用量': 'Report usage',
         '校正失敗，用估算（{why}）。': 'Measuring failed, using an estimate ({why}).',
         '校正補送': 'Measurement follow-up',
         'Claude 要求': 'requested by Claude',
@@ -1048,7 +1050,7 @@
     const CONT_RE = /^〔續做〕下一批：(.+?)；預估\s*([\d.]+)\s*萬；剩\s*(\d+)\s*批/;
     const READY_RE = /^〔交接就緒〕開場白\s*(\d+)\s*字\s*$/m;
     const SUG_RE = /^〔建議交接〕(.*)$/;
-    const MEASURE_RE = /^〔量用量〕/;   // v0.5.0：Claude 要準確用量時寫這行，腳本送 /context 再補送〔自動〕已校正用量（Claude 要求）
+    const MEASURE_RE = /^〔量用量〕/;   // v0.5.0：Claude 要準確用量時寫這行；v0.21.0 起讀得到伺服器用量就直接回〔自動〕目前用量，讀不到才送 /context 再補送〔自動〕已校正用量
     const AUTO_PREFIX = '〔自動〕';
     // v0.17.0 英文格式。兩種語言永遠都認得，只有腳本送出去的文字跟著介面語言；改這裡要連 rules/ 的兩份一起改（tests/test_i18n.js 會比對）
     const CONT_RE_EN = /^\[Continue\] Next batch: (.+?); estimate\s*([\d.]+)\s*k; (\d+) batch(?:es)? left/i;
@@ -1367,7 +1369,9 @@
         fillSend(autoPre() + tr(got ? '已校正用量（{why}）。' : '校正失敗，用估算（{why}）。', { why }) + '\n' + tagText(), tr('校正補送'));
         return true;
     }
-    // 最後一則 Claude 回覆的最後一行是〔量用量〕：送 /context，輸出出現後由 manualFollow 補送（同手動〔校正〕）；同一則只送一次
+    // 最後一則 Claude 回覆的最後一行是〔量用量〕：同一則只處理一次。
+    // v0.21.0（使用者定案 2026-12-17）：標記已經是伺服器實際用量，直接回一則帶標記的訊息，不用多跑一次 /context；
+    // 伺服器讀不到才送 /context，輸出出現後由 manualFollow 補送（同手動〔校正〕）。讀數異常時不會走到這裡（runAutos 先擋）
     function handleMeasure(cid, trunk) {
         const last = trunk[trunk.length - 1];
         if (!last || last.sender !== 'assistant' || !measureIn(lastLine(textOf(last)))) return false;
@@ -1375,6 +1379,10 @@
         const ed = document.querySelector(SEL.input);
         if (!ed || ed.innerText.trim()) return true;           // 使用者在打字：不動
         save('meas:' + cid, last.uuid);
+        if (state.last && state.last.server) {
+            fillSend(autoPre() + tr('目前用量（{why}）。', { why: tr('Claude 要求') }) + '\n' + tagText(), tr('回報用量'));
+            return true;
+        }
         const idx = state.last && state.last.calib ? state.last.calib.idx : -1;
         sendContext(tr('Claude 要求')).then(ok => { if (ok) state.pendManual = { cid, idx, t: Date.now(), why: tr('Claude 要求') }; });
         return true;
