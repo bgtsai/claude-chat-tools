@@ -2793,7 +2793,6 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
     if (!isM && !goal) return tr('看不懂強度「{x}」', { x: want });
     const hit = (x) => (isM ? sameModel(want, x.textContent) : effortOf(x.textContent) === goal);
     const done = () => { const c = pickNow(); return c && (isM ? sameModel(want, c.model) : c.effort === goal); };
-    if (done()) return '';
     const b = await softWait(pickBtn, WAIT_ELEMENT_MS); if (!b) return tr('找不到選模型的按鈕');
     if (done()) return '';
     try {
