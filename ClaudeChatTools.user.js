@@ -3,7 +3,7 @@
 // @name:en      Claude Chat Tools
 // @name:zh-TW   Claude 對話工具
 // @namespace    https://github.com/bgtsai/claude-chat-tools
-// @version      0.22.1
+// @version      0.23.0
 // @description  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）
 // @description:en  Tools for claude.ai: context usage in the header, a grid view of /context, automatic handoff to a new chat, and a countdown until your usage limit resets
 // @description:zh-TW  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）
@@ -46,7 +46,7 @@
         return true;
     })()) return;
 
-    const TOOLS_VERSION = '0.22.1';
+    const TOOLS_VERSION = '0.23.0';
     const TOOLS = {}; // 模組之間的介面：handover.run（交接模組）、meter（用量模組的 state 與設定）
     // ════════ 介面語言（v0.17.0）════════
     // 程式裡照常寫中文，用 tr('中文') 包起來；EN 是唯一的英文對照表，{n} 這類是要填的值。少了翻譯就顯示中文，tests/test_i18n.js 會擋下來。
@@ -307,7 +307,7 @@
         '設定同步': 'Settings sync',
         '同步失敗': 'failed',
         '已同步 {t}': 'synced {t}',
-        '門檻、停下來時、自動交接、語言、暫停會跟其他瀏覽器一致；自動允許授權不同步': 'Keeps the threshold, when stopping, auto handoff, language and pause the same in your other browsers. Auto-allow is not synced',
+        '門檻、停下來時、自動交接、開場白、語言、暫停會跟其他瀏覽器一致；自動允許授權不同步': 'Keeps the threshold, when stopping, auto handoff, opening messages, language and pause the same in your other browsers. Auto-allow is not synced',
         '立即同步': 'Sync now',
         '停止同步': 'Stop',
         '帳號/私人 repo 名稱': 'owner/private-repo',
@@ -321,6 +321,34 @@
         '連線中': 'Wait…',
         '連線': 'Connect',
         '請填 repo 與權杖': 'Enter the repo and the token',
+        '這個 Project 的開場白': 'Opening message',
+        '還沒儲存': 'not saved',
+        '已設定 {n} 字': '{n} characters',
+        '沒有設定': 'not set',
+        '換到新對話串時，自動加在 Claude 寫的交接內容前面，一起送出': 'For this Project. Added in front of what Claude writes for the new chat, and sent together with it',
+        '例如要 Claude 先讀哪些檔案、照什麼原則回答': 'For example, which files Claude should read first and which rules to follow',
+        '編輯': 'Edit',
+        '儲存': 'Save',
+        '填入開場白': 'Insert opening',
+        '把這個 Project 的開場白填進輸入框，不會送出': 'Put the opening message of this Project into the message box. It is not sent',
+        '開場白': 'Opening message',
+        '自動加上這個 Project 的開場白（{n} 字）': 'The opening message of this Project is added ({n} characters)',
+        '這個 Project 沒有設定開場白，照 Claude 寫的內容送出': 'No opening message is set for this Project. What Claude wrote is sent as it is',
+        '模型與強度': 'Model and effort',
+        '沿用這一串：{m}': 'Same as this chat: {m}',
+        '選擇模型與強度': 'Choosing the model and effort',
+        '找不到選模型的按鈕': 'Can\'t find the model button',
+        '選單打不開': 'The menu did not open',
+        '選單裡沒有「{x}」': '"{x}" is not in the menu',
+        '「{x}」要另外付費，不自動選': '"{x}" costs extra, so it is not chosen automatically',
+        '選了「{x}」但沒有換過去': 'Chose "{x}" but it did not change',
+        '看不懂強度「{x}」': 'Unknown effort "{x}"',
+        '（Claude 對話工具：原本要用 {want}，沒選到（{why}），目前是 {now}）': '(Claude Chat Tools: {want} was wanted but could not be chosen ({why}). Now using {now})',
+        '不明': 'unknown',
+        '選單': 'menu',
+        '模型：{m}': 'Model: {m}',
+        '模型沒選到：{why}': 'Model not changed: {why}',
+        '填不進去：{e}': 'Could not insert: {e}',
         '代按失敗（卡片沒有消失）': 'failed (the card is still there)',
     };
     const tr = (zh, v) => {
@@ -824,7 +852,7 @@
         if (g) {
             // 暫停中、超過 14 天：〔交接就緒〕不自動開新串，但交接鈕照樣亮「可以交接了」，使用者要換可以自己按（v0.10.1）
             const last = trunk[trunk.length - 1], t = last && last.sender === 'assistant' ? textOf(last) : '', rm = readyIn(t);
-            if (rm) { const pr = parseReady(t, rm); if (pr.text && state.handoffText !== pr.text) { state.handoffText = pr.text; render(); } }
+            if (rm) { const pr = parseReady(t, rm); if (pr.text && state.handoffText !== pr.text) { state.handoffText = pr.text; state.handoffSet = pr.set; render(); } }
             return;
         }
         if (state.last && state.last.doubt) return; // v0.19.2：用量可疑時不自動續做、交接、送 /context；重讀到正常值會再進來
@@ -1051,17 +1079,33 @@
     const READY_RE = /^〔交接就緒〕開場白\s*(\d+)\s*字\s*$/m;
     const SUG_RE = /^〔建議交接〕(.*)$/;
     const MEASURE_RE = /^〔量用量〕/;   // v0.5.0：Claude 要準確用量時寫這行；v0.21.0 起讀得到伺服器用量就直接回〔自動〕目前用量，讀不到才送 /context 再補送〔自動〕已校正用量
+    const SET_RE = /^〔新串設定〕\s*(\S.*?)\s*$/m;   // v0.23.0：指定新對話串的名稱、模型、強度，每項都可以省略；寫在〔交接就緒〕同一則
     const AUTO_PREFIX = '〔自動〕';
     // v0.17.0 英文格式。兩種語言永遠都認得，只有腳本送出去的文字跟著介面語言；改這裡要連 rules/ 的兩份一起改（tests/test_i18n.js 會比對）
     const CONT_RE_EN = /^\[Continue\] Next batch: (.+?); estimate\s*([\d.]+)\s*k; (\d+) batch(?:es)? left/i;
     const READY_RE_EN = /^\[Handoff ready\] Opening message:\s*(\d+) characters?\s*$/mi;
     const SUG_RE_EN = /^\[Suggest handoff\]\s*(.*)$/i;
     const MEASURE_RE_EN = /^\[Measure usage\]/i;
+    const SET_RE_EN = /^\[New chat\]\s*(\S.*?)\s*$/mi;
     const AUTO_PREFIX_EN = '[Auto] ';
     const autoPre = () => (TOOLS.lang() === 'en' ? AUTO_PREFIX_EN : AUTO_PREFIX);
     const isAuto = t => { const x = t.trim(); return x.startsWith(AUTO_PREFIX) || x.startsWith(AUTO_PREFIX_EN); };
     const isAutoCont = t => { const x = t.trim(); return x.startsWith(AUTO_PREFIX + '繼續') || x.startsWith(AUTO_PREFIX_EN + 'Continue'); };
     const isAutoReset = t => { const x = t.trim(); return x.startsWith(AUTO_PREFIX + '額度已重置') || x.startsWith(AUTO_PREFIX_EN + 'Usage limit has reset'); };
+    // 〔新串設定〕名稱：A；模型：B；強度：C → { name, model, effort }。值裡有分號時接回前一項；程式碼區塊裡的不算（那是開場白的內容）
+    function parseSet(txt) {
+        const out = {}, t = txt.replace(/```[\s\S]*?```/g, ''), m = t.match(SET_RE) || t.match(SET_RE_EN);
+        if (!m) return out;
+        const KEY = { 名稱: 'name', 模型: 'model', 強度: 'effort', name: 'name', model: 'model', effort: 'effort' };
+        let cur = '';
+        for (const seg of m[1].split(/(?=[；;])/)) {
+            const k = seg.match(/^[；;]?\s*(名稱|模型|強度|name|model|effort)\s*[：:]\s*(.*)$/i);
+            if (k) { cur = KEY[k[1].toLowerCase()]; out[cur] = k[2]; } else if (cur) out[cur] += seg;
+        }
+        for (const k in out) { out[k] = out[k].trim(); if (!out[k]) delete out[k]; }
+        return out;
+    }
+    PAGE.__ccmParseSet = parseSet; // 測試用
     const readyIn = t => t.match(READY_RE) || t.match(READY_RE_EN);
     const measureIn = l => MEASURE_RE.test(l) || MEASURE_RE_EN.test(l);
     const contIn = l => { // 一行 → { name, est（token）, left }；中文的預估單位是萬，英文是 k
@@ -1107,6 +1151,9 @@
     const SYNC_TRANSIENT = ['network', 'timeout', 'server', 'rate', 'conflict']; // 等一下可能自己會好的錯誤
     const isBool = v => typeof v === 'boolean';
     const SYNC_OK = { thr: v => THR_OPTS.includes(v), onStop: v => ['draft', 'archive', 'handoff'].includes(v), autoHandoff: isBool, lang: v => ['auto', 'zh', 'en'].includes(v), paused: isBool };
+    // 每個 Project 的開場白（v0.23.0）：同步時一個 Project 一項，兩個瀏覽器各改不同的 Project 才不會互相蓋掉
+    const OPEN_KEY = /^open:[\w-]{1,64}$/, OPEN_MAX = 20000;
+    const syncOk = k => SYNC_OK[k] || (OPEN_KEY.test(k) ? v => typeof v === 'string' && v.length <= OPEN_MAX : null);
     const hasGM = typeof GM_getValue === 'function' && typeof GM_setValue === 'function' && typeof GM_xmlhttpRequest === 'function';
     // 權杖存 GM 儲存：localStorage 網頁讀得到。不上傳、不寫進 log
     const syncCfg = () => { const c = hasGM ? GM_getValue('sync', null) : null; return c && c.repo && c.token ? c : null; };
@@ -1114,7 +1161,7 @@
     const sameCfg = (a, b) => !!a && !!b && a.repo === b.repo && a.token === b.token;
     const syncErr = (code, wait) => Object.assign(new Error(code), { code, wait });
     function syncStamp(k) {
-        if (!SYNC_OK[k]) return;
+        if (!syncOk(k)) return;
         const at = load('optAt', {}); at[k] = Math.max(Date.now(), (at[k] || 0) + 1); save('optAt', at);
         if (!syncCfg()) return;
         clearTimeout(syncT.push); syncT.push = setTimeout(syncNow, SYNC.PUSH_MS);
@@ -1124,6 +1171,8 @@
         const o = Object.assign({}, OPT_DEF, load('opt', {})), at = load('optAt', {}), out = {};
         o.paused = isPaused();
         for (const k in SYNC_OK) if (SYNC_OK[k](o[k])) out[k] = { v: o[k], at: at[k] || 0 };
+        const op = load('opening', {});
+        for (const id in op) if (syncOk('open:' + id) && syncOk('open:' + id)(op[id])) out['open:' + id] = { v: op[id], at: at['open:' + id] || 0 };
         return out;
     }
     // 純函式：遠端在前、保留看不懂的欄位與值（較新版寫的），新舊版本並存才不會互相洗掉
@@ -1133,14 +1182,16 @@
         return out;
     }
     function syncApply(items) {
-        const o = load('opt', {}), at = load('optAt', {}), was = isPaused(); let optCh = false;
-        for (const k in SYNC_OK) {
-            const x = items[k]; if (!x || !Number.isFinite(x.at) || !SYNC_OK[k](x.v)) continue;
+        const o = load('opt', {}), at = load('optAt', {}), op = load('opening', {}), was = isPaused(); let optCh = false, opCh = false;
+        for (const k in items) {
+            const x = items[k]; if (!x || !Number.isFinite(x.at) || !syncOk(k) || !syncOk(k)(x.v)) continue;
             if (k === 'paused') { if (x.v !== was) save('paused', x.v); }
+            else if (OPEN_KEY.test(k)) { if ((op[k.slice(5)] || '') !== x.v) { op[k.slice(5)] = x.v; opCh = true; } }
             else if (Object.assign({}, OPT_DEF, o)[k] !== x.v) { o[k] = x.v; optCh = true; }
             at[k] = x.at;
         }
         if (JSON.stringify(at) !== JSON.stringify(load('optAt', {}))) save('optAt', at);
+        if (opCh) { save('opening', op); renderPanel(); }
         if (optCh) { save('opt', o); if (state.last) state.last.over = state.last.pct >= opts().thr; updateMenu(); render(); }
         if (isPaused() !== was) onPausedChange();
     }
@@ -1177,7 +1228,7 @@
     }
     async function ghPut(cfg, doc, sha) { // true＝寫入成功；false＝別的瀏覽器先寫了，要重抓合併
         const bytes = new TextEncoder().encode(JSON.stringify(doc, null, 1));
-        const r = await ghReq(cfg, 'PUT', ghFile(cfg), Object.assign({ message: 'Claude Chat Tools sync', content: btoa(String.fromCharCode(...bytes)) }, sha ? { sha } : {}));
+        const r = await ghReq(cfg, 'PUT', ghFile(cfg), Object.assign({ message: 'Claude Chat Tools sync', content: btoa(Array.from(bytes, b => String.fromCharCode(b)).join('')) }, sha ? { sha } : {}));
         if (r.status === 200 || r.status === 201) return true;
         if (r.status === 409 || (r.status === 422 && /sha/i.test(r.responseText || ''))) return false;
         throw ghErr(r);
@@ -1268,7 +1319,7 @@
         const t = st.okAt ? new Date(st.okAt) : null, hm = t ? String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0') : '';
         s.append(uiHead(tr('設定同步'), !cfg ? tr('沒有開啟') : st.error ? tr('同步失敗') : tr('已同步 {t}', { t: hm })));
         if (cfg) {
-            s.append(uiSmall(tr('門檻、停下來時、自動交接、語言、暫停會跟其他瀏覽器一致；自動允許授權不同步')));
+            s.append(uiSmall(tr('門檻、停下來時、自動交接、開場白、語言、暫停會跟其他瀏覽器一致；自動允許授權不同步')));
             if (st.error) s.append(uiSmall(syncText(st.error), true));
             s.append(uiSmall(cfg.repo + ' · ' + cfg.token.slice(0, 4) + '…' + cfg.token.slice(-4)));
             const r = uiDiv('ccm-ui-gap ccm-ui-ctl ccm-sync-btns'); r.append(uiBtn(tr('立即同步'), 'ccm-sync-now', () => syncNow()), uiBtn(tr('停止同步'), 'ccm-sync-stop', syncStop)); s.append(r);
@@ -1301,6 +1352,47 @@
             F.busy = false; if (code) F.msg = syncText(code); else syncForm = null;
             renderPanel();
         }));
+        s.append(row); return s;
+    }
+    // ── 4y. 每個 Project 的開場白（v0.23.0，使用者定案 2026-12-23）──
+    // 換串時由腳本接在 Claude 寫的交接內容前面，合成一則送出；Claude 不用再整段抄，也就不會抄錯。
+    // 照 Project 網址裡的編號記，改名不影響。刪除＝存空字串（不能移除那一項，否則同步時會被另一個瀏覽器的舊內容補回來）。
+    const squash = t => t.replace(/\s+/g, '');
+    TOOLS.opening = {
+        idOf: a => (((a && a.getAttribute('href')) || '').match(/^\/project\/([\w-]+)/) || [])[1] || '',
+        get: id => (id && load('opening', {})[id]) || '',
+        set: (id, t) => { const o = load('opening', {}); o[id] = t.trim().slice(0, OPEN_MAX); save('opening', o); syncStamp('open:' + id); renderPanel(); },
+        // 只比開頭 40 個字：Claude 照舊整段抄進來、或輸入框已經填過時不重複加；存的那份後面改過幾個字也認得
+        has: (id, text) => { const o = squash(TOOLS.opening.get(id)); return !!o && squash(text).startsWith(o.slice(0, 40)); },
+        add: (id, text) => { const o = TOOLS.opening.get(id); return !o || TOOLS.opening.has(id, text) ? text : o + (text.trim() ? '\n\n' + text : ''); },
+    };
+    PAGE.__ccmOpening = TOOLS.opening; // 測試用
+    // 面板的這一段：平常只顯示有沒有設定，按〔編輯〕才展開文字框
+    let openForm = null; // { id, ta, composing, scroll }：文字框只建一次、重畫時重複使用，打到一半的字才不會不見
+    function openingSection() {
+        const id = TOOLS.opening.idOf(TOOLS.hdr().project); if (!id) return null; // 不在 Project 裡
+        const cur = TOOLS.opening.get(id), s = uiDiv('ccm-ui-sec ccm-sec-open');
+        if (openForm && openForm.id !== id) openForm = null;
+        const st = openForm && openForm.ta.value.trim() !== cur ? tr('還沒儲存') : cur ? tr('已設定 {n} 字', { n: [...cur].length }) : tr('沒有設定');
+        s.append(uiHead(tr('這個 Project 的開場白'), st));
+        s.append(uiSmall(tr('換到新對話串時，自動加在 Claude 寫的交接內容前面，一起送出')));
+        const row = uiDiv('ccm-ui-gap ccm-ui-ctl ccm-sync-btns');
+        if (!openForm) {
+            row.append(uiBtn(tr('編輯'), 'ccm-open-edit', () => {
+                const ta = document.createElement('textarea'); ta.className = 'ccm-ui-input ccm-ui-area'; ta.rows = 8; ta.maxLength = OPEN_MAX; ta.spellcheck = false; ta.value = cur;
+                ta.setAttribute('aria-label', tr('這個 Project 的開場白')); ta.placeholder = tr('例如要 Claude 先讀哪些檔案、照什麼原則回答');
+                const F = openForm = { id, ta, composing: false, scroll: 0 };
+                ta.addEventListener('compositionstart', () => { F.composing = true; }); ta.addEventListener('compositionend', () => { F.composing = false; });
+                ta.addEventListener('scroll', () => { if (ta.isConnected) F.scroll = ta.scrollTop; });
+                ta.addEventListener('keydown', e => { if (e.key !== 'Escape') e.stopPropagation(); });
+                ta.addEventListener('input', () => { const x = panel && panel.querySelector('.ccm-sec-open .ccm-status'); if (x) x.textContent = tr('還沒儲存'); });
+                renderPanel(); ta.focus();
+            }));
+        } else {
+            s.append(openForm.ta);
+            row.append(uiBtn(tr('取消'), 'ccm-open-cancel', () => { openForm = null; renderPanel(); }),
+                uiBtn(tr('儲存'), 'ccm-open-save', () => { const v = openForm.ta.value; openForm = null; TOOLS.opening.set(id, v); }));
+        }
         s.append(row); return s;
     }
     PAGE.__ccmOpts = opts; // 測試用
@@ -1462,7 +1554,7 @@
         const bm = txt.slice(txt.indexOf(rm[0]) + rm[0].length).match(/```[^\n]*\n([\s\S]*?)\n```/);
         if (all.length !== 1 || !bm || [...bm[1]].length !== N)
             return { err: tr('交接就緒：開場白要剛好一個程式碼區塊、{n} 字（讀到 {m} 個、{k} 字），不動作', { n: N, m: all.length, k: bm ? [...bm[1]].length : 0 }) };
-        return { text: bm[1] };
+        return { text: bm[1], set: parseSet(txt) };
     }
     function handleReady(cid, last, txt, rm) {
         if (load('ready:' + cid, '') === last.uuid) return;
@@ -1470,7 +1562,7 @@
         if (pr.err) { state.err = pr.err; render(); return; } // 不記成已處理：每輪重檢、錯誤訊息一直留著
         const bm = [null, pr.text];
         save('ready:' + cid, last.uuid);
-        state.handoffText = bm[1];
+        state.handoffText = bm[1]; state.handoffSet = pr.set;
         // v0.10.1（使用者定案 2026-12-02）：〔交接就緒〕一出現就自動開新串，不再看「正在等交接」的紀錄。
         // Claude 只在使用者同意換串、或腳本請它交接時才寫這行，出現就代表要換；舊版沒有紀錄時只亮「可以交接了」，
         // 使用者在對話裡同意換串（不是按交接鈕）時就卡在那裡等人按。總閘（暫停、(old)、超過 14 天）在 runAutos 已經擋過。
@@ -1479,7 +1571,7 @@
         if (TOOLS.handover) {
             if (aw !== 'manual') save('ahn', load('ahn', 0) + 1); // 手動按交接鈕的不算自動交接次數（只是紀錄）
             save('await:' + cid, 0);
-            TOOLS.handover.run(bm[1], { auto: true });
+            TOOLS.handover.run(bm[1], { auto: true, set: pr.set });
         }
         render();
     }
@@ -1666,6 +1758,10 @@
 .ccm-panel .ccm-sync-step>div:first-child{flex:0 0 1.1em}
 .ccm-panel .ccm-sync-step .ccm-ui-link{margin:0;color:var(--ccm-fg)}
 .ccm-panel .ccm-ui-input{display:block;box-sizing:border-box;width:100%;height:var(--ccm-h);margin-top:var(--ccm-s2);padding:0 var(--ccm-s2);border:1px solid var(--ccm-line);border-radius:var(--ccm-r);background:var(--ccm-base);color:inherit;font:inherit;font-size:var(--ccm-fs-sm)}
+.ccm-panel .ccm-ui-area{height:auto;padding:var(--ccm-s2);line-height:var(--ccm-lh-sm);resize:vertical}
+/* Project 頁輸入框下面的〔填入開場白〕：比頁首膠囊寬，位置由腳本對齊網站的模型按鈕那一排 */
+.ccm-ui.cho-fill{--ccm-pill-w:112px;position:fixed;z-index:5;margin:0}
+.ccm-ui.cho-fill.ccm-en{--ccm-pill-w:136px}
 @media (prefers-reduced-motion:reduce){.ccm-ui,.ccm-ui *{transition:none!important}}
 `;
     function ensureUiCss() {
@@ -1685,6 +1781,7 @@
     }
     function renderPanel() {
         if (!panel) return;
+        if (openForm && openForm.composing && openForm.ta.isConnected) return; // 輸入法選字中：重畫會把選到一半的字打斷
         if (!el || !el.isConnected || el.style.display === 'none') { closePanel(); return; }
         // 要在最前面記：下面組同步那一段時，輸入框就會從面板搬走、失去焦點
         const act0 = document.activeElement, keep = act0 && act0.classList.contains('ccm-ui-input') && panel.contains(act0) ? [act0, act0.selectionStart, act0.selectionEnd] : null;
@@ -1741,7 +1838,8 @@
         parts.push(pauseSection());
         parts.push(...autoSections());
         panel.replaceChildren(...parts);
-        if (keep && keep[0].isConnected) { keep[0].focus({ preventScroll: true }); keep[0].setSelectionRange(keep[1], keep[2]); } // 重畫會讓輸入框失去焦點
+        if (keep && keep[0].isConnected) { keep[0].focus({ preventScroll: true }); keep[0].setSelectionRange(keep[1], keep[2]); }
+        if (openForm && openForm.ta.isConnected) openForm.ta.scrollTop = openForm.scroll; // 重畫會讓輸入框失去焦點
     }
     // ── 6b. 面板的「自動續做」「自動交接」「自動允許授權」三段（mockup 1–3、6–7 區）──
     // 分段選項：選中 65×28、間距 16、框圓角 12、選中圓角 9
@@ -1825,6 +1923,7 @@
         s2.append(fr);
         if (state.forceMsg) s2.append(uiSmall(state.forceMsg, true));
         out.push(s2);
+        const so = openingSection(); if (so) out.push(so);
         // 自動允許授權
         const s3 = uiDiv('ccm-ui-sec ccm-sec-allow');
         const cid = (location.pathname.match(CHAT_RE) || [])[1] || '';
@@ -2610,7 +2709,11 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
         row(tr('舊對話串改名'), info.oldName === info.current ? tr('{name}（已是這個名稱，不改）', { name: info.current }) : `${info.current}  →  ${info.oldName}`);
         row(tr('新對話串（建立在「{p}」）', { p: info.project }), info.newName);
         if (info.request) row(tr('接下來'), tr('先請 Claude 歸檔、準備交接內容；它寫好開場白後，自動開新對話串並送出'), c.sub);
-        else row(tr('交接文字（共 {n} 行）', { n: info.lineCount }), info.preview, c.sub);
+        else {
+          if (info.pick) row(tr('模型與強度'), info.pick);
+          if (info.opening) row(tr('開場白'), info.opening, c.sub);
+        }
+        if (!info.request) row(tr('交接文字（共 {n} 行）', { n: info.lineCount }), info.preview, c.sub);
       }
 
       const btns = document.createElement('div');
@@ -2649,6 +2752,81 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
     });
   }
 
+  // ---------- 選模型與強度（v0.23.0）----------
+  // 2026-12-23 實機看過：Project 頁與對話頁都有同一顆按鈕，aria-label「模型:Opus 5.6 中」；選單是 role=menu，
+  // 模型與強度是 menuitemradio，「投入程度」「更多模型」是打開子選單的 menuitem。沒有 data-testid，只能靠 role 與文字。
+  // claude.ai 會記住最後選的，當成之後新對話的預設（實測重新整理後還在），所以跟目標一樣時完全不碰選單。
+  const EFFORTS = [['low', /^(低|low\b)/i], ['xhigh', /^(超高|extra[\s-]*high|x-?high|very high)/i], ['max', /^(最高|max)/i], ['medium', /^(中|med)/i], ['high', /^(高|high)/i]];
+  const effortOf = (t) => (EFFORTS.find(([, re]) => re.test((t || '').trim())) || [''])[0];
+  // 「Opus 5.6適合…」→ { family:'opus', ver:'5.6', name:'Opus 5.6' }。選單項目的名稱與說明黏在一起，只取開頭
+  const modelOf = (t) => { const m = (t || '').trim().replace(/^claude\s+/i, '').match(/^([A-Za-z]+)(?:\s*(\d+(?:\.\d+)?))?/); return m ? { family: m[1].toLowerCase(), ver: m[2] || '', name: m[1] + (m[2] ? ' ' + m[2] : '') } : null; };
+  const PICK_RE = /^(?:模型|model)\s*[:：]\s*(.+)$/i;
+  const pickBtn = () => [...document.querySelectorAll('button[aria-label]')].find((b) => PICK_RE.test(b.getAttribute('aria-label')) && !b.closest('article') && b.getClientRects().length) || null;
+  function pickNow() { // 目前選的 { model:'Opus 5.6', effort:'medium', text:'Opus 5.6 中' }；讀不到回 null
+    const b = pickBtn(); if (!b) return null;
+    const text = b.getAttribute('aria-label').match(PICK_RE)[1].trim(), m = modelOf(text); if (!m) return null;
+    return { model: m.name, effort: effortOf(text.replace(/^claude\s+/i, '').slice(m.name.length)), text };
+  }
+  const sameModel = (want, have) => { const a = modelOf(want), b = modelOf(have); return !!a && !!b && a.family === b.family && (!a.ver || a.ver === b.ver); };
+  const PAID = /額度|额度|credit/i; // 「需要使用量額度」：會另外計費，不代替使用者選
+  const menus = () => [...document.querySelectorAll('[role="menu"]')].filter((x) => x.getClientRects().length);
+  const radios = () => menus().flatMap((x) => [...x.querySelectorAll('[role="menuitemradio"]')]);
+  const softWait = async (fn, ms) => { try { return await waitFor(fn, ms, '選單'); } catch (e) { return null; } };
+  // 打開選單或子選單：不同元件庫認的事件不一樣，依序試，打開了就停（不會多按一次把它關掉）
+  async function openMenu(el) {
+    const n = menus().length, opened = () => menus().length > n;
+    const ptr = (type, C) => el.dispatchEvent(new C(type, { bubbles: true, cancelable: true, button: 0, buttons: 1, pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+    const key = (k) => { el.focus(); el.dispatchEvent(new KeyboardEvent('keydown', { key: k, code: k, bubbles: true, cancelable: true })); };
+    for (const act of [() => el.click(), () => { ptr('pointerdown', PointerEvent); ptr('mousedown', MouseEvent); ptr('pointerup', PointerEvent); ptr('mouseup', MouseEvent); }, () => key('Enter'), () => key('ArrowRight')]) {
+      act(); if (await softWait(opened, 800)) { await sleep(150); return true; }
+    }
+    return false;
+  }
+  async function closeMenus() {
+    for (let i = 0; i < 3 && menus().length; i++) {
+      const t = menus().pop(); t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true })); await sleep(250);
+    }
+  }
+  // 選一項：kind＝model 或 effort。成功回 ''，失敗回原因
+  async function pickOne(kind, want) {
+    const isM = kind === 'model', goal = isM ? '' : effortOf(want);
+    if (!isM && !goal) return tr('看不懂強度「{x}」', { x: want });
+    const hit = (x) => (isM ? sameModel(want, x.textContent) : effortOf(x.textContent) === goal);
+    const done = () => { const c = pickNow(); return c && (isM ? sameModel(want, c.model) : c.effort === goal); };
+    if (done()) return '';
+    const b = await softWait(pickBtn, WAIT_ELEMENT_MS); if (!b) return tr('找不到選模型的按鈕');
+    if (done()) return '';
+    try {
+      if (!(await openMenu(b))) return tr('選單打不開');
+      let it = isM ? radios().find(hit) : null;
+      if (!it) {
+        // 子選單：投入程度那一項的文字尾端是目前的強度；另一項是「更多模型」
+        const subs = menus().flatMap((x) => [...x.querySelectorAll('[role="menuitem"]')]);
+        const isEff = (x) => /投入程度|effort/i.test(x.textContent), sub = subs.find((x) => (isM ? /更多模型|more models/i.test(x.textContent) : isEff(x)));
+        if (sub && !(await openMenu(sub))) return tr('選單打不開');
+        it = radios().find(hit);
+      }
+      if (!it) { const paid = isM && menus().flatMap((x) => [...x.querySelectorAll('[role="menuitem"]')]).find((x) => hit(x) && PAID.test(x.textContent)); return paid ? tr('「{x}」要另外付費，不自動選', { x: want }) : tr('選單裡沒有「{x}」', { x: want }); }
+      if (PAID.test(it.textContent) && isM) return tr('「{x}」要另外付費，不自動選', { x: want });
+      if (it.getAttribute('aria-disabled') === 'true') return tr('選單裡沒有「{x}」', { x: want });
+      it.click();
+      return (await softWait(done, 3000)) ? '' : tr('選了「{x}」但沒有換過去', { x: want });
+    } finally { await closeMenus(); }
+  }
+  // 先模型、再強度（能選的強度可能隨模型不同）。任何失敗都不擋換串：回傳要附在第一則訊息的說明，沒問題回 ''
+  async function applyPick(goal) {
+    const why = [];
+    for (const k of ['model', 'effort']) {
+      if (!goal[k]) continue;
+      let e = ''; try { e = await pickOne(k, goal[k]); } catch (x) { e = String((x && x.message) || x); }
+      if (e && goal.soft !== k) why.push(e);
+    }
+    if (!why.length) return { note: '', why: '' };
+    log(tr('模型沒選到：{why}', { why: why.join('、') }));
+    const now = pickNow();
+    return { why: why.join('、'), note: tr('（Claude 對話工具：原本要用 {want}，沒選到（{why}），目前是 {now}）', { want: goal.text, why: why.join('、'), now: now ? now.text : tr('不明') }) };
+  }
+
   // ---------- 主流程 ----------
   let running = false;
 
@@ -2657,23 +2835,34 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
     if (running) return;
     const auto = !!(opt && opt.auto);
     const M = TOOLS.meter;
-    if (!given && M && M.state.handoffText) given = M.state.handoffText;
+    let set = (opt && opt.set) || {};
+    if (!given && M && M.state.handoffText) { given = M.state.handoffText; set = M.state.handoffSet || {}; }
     // 手動按、還沒有開場白：先請 Claude 歸檔、準備交接；〔交接就緒〕出來後由用量模組接著自動開新串（使用者定案 2026-11-13，拿掉剪貼簿）
     const request = !given && !auto;
     const current = getTitle();
     const link = getProjectLink();
     const errors = [];
-    const text = given || '';
+    // 開場白由腳本加在前面，跟交接內容合成一則（v0.23.0）
+    const O = TOOLS.opening, pid = O.idOf(link), opening = O.get(pid);
+    const text = given && given.trim() ? O.add(pid, given) : '';
     if (!request && !text.trim()) errors.push(tr('讀到的開場白是空的'));
     if (request && M && M.isWaiting()) errors.push(tr('已經請 Claude 準備交接了，等它寫好〔交接就緒〕'));
     if (!current) errors.push(tr('讀不到目前對話串的名稱'));
     if (!link) errors.push(tr('這個對話串不在 Project 裡（標題列沒有 Project 連結）'));
 
     const names = current ? computeNames(current) : { oldName: '', newName: '' };
+    const custom = (set.name || '').replace(/^(\(old\)\s*)+/i, '').replace(/\s+/g, ' ').trim().slice(0, 100);
+    if (custom && names.newName) names.newName = custom; // 指定的名稱原樣用；下次換串沒有 _V 會當成 _V1，接 _V2
+    // 沒指定的沿用這一串（使用者定案 2026-12-23）。要在離開這一頁之前讀
+    const here = pickNow(), goal = { model: set.model || (here && here.model) || '', effort: set.effort || (here && here.effort) || '' };
+    if (set.model && !set.effort) goal.soft = 'effort'; // 換了模型、強度只是沿用：新模型沒有這一級就算了，不用提醒
+    goal.text = [set.model || (here && here.model), set.effort || (here && here.text.slice(here.model.length).trim())].filter(Boolean).join('・');
     const lines = text.replace(/\r\n/g, '\n').split('\n');
-    const nonEmpty = lines.filter((l) => l.trim());
+    const nonEmpty = (given || '').split('\n').filter((l) => l.trim()); // 預覽 Claude 寫的部分；開場白每次都一樣，另外一行註明就好
     const preview = nonEmpty.slice(0, 2).join('\n') + (nonEmpty.length > 2 ? '\n…' : '');
-    const info = { current, ...names, project: link ? link.textContent.trim() : '', preview, lineCount: lines.length, errors, request };
+    const info = { current, ...names, project: link ? link.textContent.trim() : '', preview, lineCount: lines.length, errors, request,
+      opening: opening && text !== given ? tr('自動加上這個 Project 的開場白（{n} 字）', { n: [...opening].length }) : opening ? '' : tr('這個 Project 沒有設定開場白，照 Claude 寫的內容送出'),
+      pick: set.model || set.effort ? goal.text : here ? tr('沿用這一串：{m}', { m: here.text }) : '' };
 
     if (auto) { if (errors.length) { toast([tr('自動交接沒有執行'), ...errors], 'err'); return; } }
     else if (!(await confirmDialog(info))) return;
@@ -2684,7 +2873,7 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
       refreshLabel();
       return;
     }
-    if (M) M.state.handoffText = null;
+    if (M) { M.state.handoffText = null; M.state.handoffSet = null; }
     running = true; refreshLabel();
     const oldUrl = location.href;
     let step = '';
@@ -2709,8 +2898,10 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
       await waitFor(() => location.pathname.startsWith('/project/') && document.querySelector(SEL.chatInput), 15000, 'Project 頁面');
 
       step = tr('3/4 貼上交接文字並送出');
+      if (goal.model || goal.effort) toast([step, tr('選擇模型與強度')]);
+      const picked = await applyPick(goal);
       toast([step]);
-      const filled = await fillComposer(text);
+      const filled = await fillComposer(picked.note ? text + '\n\n' + picked.note : text);
       prevDraft = filled.prevDraft;
       await send(filled.ed);
       await waitFor(() => CHAT_PATH_RE.test(location.pathname) && location.pathname !== oldPath, WAIT_NEW_CHAT_MS, '新對話建立');
@@ -2725,7 +2916,7 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
         log(tr('名稱被蓋掉，再改一次：'), getTitle());
         await renameCurrent(info.newName);
       }
-      toast([tr('交接完成'), tr('舊：{name}', { name: info.oldName }), tr('新：{name}', { name: info.newName }), ...draftLines()], 'ok', draftActions());
+      toast([tr('交接完成'), tr('舊：{name}', { name: info.oldName }), tr('新：{name}', { name: info.newName }), ...(picked.why ? [tr('模型沒選到：{why}', { why: picked.why })] : []), ...draftLines()], 'ok', draftActions());
     } catch (e) {
       log(tr('失敗於'), step, e);
       const actions = draftActions();
@@ -2808,10 +2999,37 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
     if (TOOLS.meter && TOOLS.meter.pill) TOOLS.meter.pill(b, false, b.dataset.ready ? 'sug' : '');
   }
 
+  // ---------- Project 頁的〔填入開場白〕（v0.23.0）----------
+  // 自己開新對話時用：填進輸入框、不送出，已經打的字留在後面。沒設定開場白的 Project 不出現。
+  // 掛在 body、用座標對齊模型按鈕那一排的左邊，不插進網站自己的容器（框架重畫會清掉）。
+  let fill = null;
+  function ensureFill() {
+    const id = (location.pathname.match(/^\/project\/([\w-]+)\/?$/) || [])[1], O = TOOLS.opening;
+    const ed = id && O.get(id) && !running ? document.querySelector(SEL.chatInput) : null;
+    const pb = ed && pickBtn(), r = ed && ed.getBoundingClientRect(), p = pb && pb.getBoundingClientRect();
+    const top = r && (p ? (p.top + p.bottom) / 2 - 14 : r.bottom + 60);
+    if (!ed || !r.width || top < 48 || top > innerHeight - 28 || O.has(id, ed.innerText || '')) { if (fill) { fill.remove(); fill = null; } return; }
+    if (!fill) {
+      fill = document.createElement('button'); fill.type = 'button';
+      fill.addEventListener('click', async (e) => {
+        e.preventDefault(); e.stopPropagation();
+        const pid = (location.pathname.match(/^\/project\/([\w-]+)/) || [])[1], x = document.querySelector(SEL.chatInput); if (!x || !pid) return;
+        try { await fillComposer(O.add(pid, (x.innerText || '').trim())); } catch (err) { toast([tr('填不進去：{e}', { e: String((err && err.message) || err) })], 'err'); }
+        ensureFill();
+      });
+      document.body.appendChild(fill);
+    }
+    fill.className = 'cho-fill'; TOOLS.meter.pill(fill, false, '');
+    if (fill.textContent !== tr('填入開場白')) fill.textContent = tr('填入開場白'); // 一樣就不寫：寫了會觸發 MutationObserver，變成每半秒跑一次
+    fill.title = tr('把這個 Project 的開場白填進輸入框，不會送出');
+    fill.style.left = Math.round(r.left) + 'px'; fill.style.top = Math.round(top) + 'px';
+  }
+  addEventListener('resize', () => ensureFill()); document.addEventListener('scroll', () => ensureFill(), true);
+
   let syncTimer = null;
   const sync = () => {
     if (syncTimer) return; // 節流：計時器已在倒數就不重設
-    syncTimer = setTimeout(() => { syncTimer = null; try { ensureButton(); } catch (e) { log(tr('掛按鈕失敗'), e); } }, SYNC_THROTTLE_MS);
+    syncTimer = setTimeout(() => { syncTimer = null; try { ensureFill(); ensureButton(); } catch (e) { log(tr('掛按鈕失敗'), e); } }, SYNC_THROTTLE_MS);
   };
   new MutationObserver(sync).observe(document.documentElement, { childList: true, subtree: true });
   sync();
@@ -2844,7 +3062,7 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
   }
   setInterval(refreshLabel, 500);
   TOOLS.handover = { run: (text, o) => onHandoverClick(text, o) };
-  PAGE.__cho = { VERSION, computeNames, run: (t, o) => onHandoverClick(t, o), rename: renameCurrent }; // run、rename：測試用
+  PAGE.__cho = { VERSION, computeNames, run: (t, o) => onHandoverClick(t, o), rename: renameCurrent, pickNow, applyPick, effortOf, sameModel }; // run、rename：測試用
   log(`v${VERSION} ` + tr('已載入'));
     });
 
