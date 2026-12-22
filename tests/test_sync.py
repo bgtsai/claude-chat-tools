@@ -6,6 +6,8 @@ SRC=open(sys.argv[1],encoding='utf-8').read()
 MUT={
  'nofresh':("        await syncFresh();\n        return !gate();","        return !gate();",'自動動作前先抓到暫停'),
  'nogate':("        await syncFresh();\n        return !gate();","        await syncFresh();\n        return true;",'自動動作前先抓到暫停'),
+ 'openone':("out['open:' + id] = { v: op[id]","out['opening'] = { v: op[id]",'開場白逐個 Project 同步'),
+ 'opensize':("Array.from(bytes, b => String.fromCharCode(b)).join('')","String.fromCharCode(...bytes)",'很長的開場白也能上傳'),
  'older':("|| local[k].at > R.at)","|| true)",'改一邊另一邊跟著變'),
  'nostamp':("save('opt', o); syncStamp(k);","save('opt', o);",'改一邊另一邊跟著變'),
  'nopausestamp':("save('paused', !!v); syncStamp('paused');","save('paused', !!v);",'暫停也同步'),
@@ -92,6 +94,12 @@ def run(cr,ff):
     chk('第一次建立檔案',gh.text is not None and gh.items['thr']['v']==0.5,gh.text)
     pick(a,'cont','0.45');a.wait_for_timeout(1500);focus(f)
     chk('改一邊另一邊跟著變',opts(f)['thr']==0.45 and gh.items['thr']['v']==0.45,[opts(f),gh.text])
+    # v0.23.0 開場白：兩邊各改不同的 Project 都留著；清空也會同步、不會被舊內容補回來
+    st=lambda p,i,t:p.evaluate("([i,t])=>__ccmOpening.set(i,t)",[i,t]);gt=lambda p,i:p.evaluate("i=>__ccmOpening.get(i)",i)
+    st(a,'p1','甲的開場白');st(f,'p2','乙的開場白');a.wait_for_timeout(1500);f.wait_for_timeout(1500);focus(a);focus(f)
+    chk('開場白逐個 Project 同步',all(gt(x,'p1')=='甲的開場白' and gt(x,'p2')=='乙的開場白' for x in (a,f)),gh.text)
+    st(f,'p1','');f.wait_for_timeout(1500);focus(a);focus(f);chk('清空開場白也同步',gt(a,'p1')=='' and gt(f,'p1')=='' and gt(a,'p2')=='乙的開場白',gh.text)
+    [st(a,'L%d'%i,'長'*20000) for i in range(6)];a.wait_for_timeout(2500);chk('很長的開場白也能上傳',len(gh.items.get('open:L5',{}).get('v',''))==20000,a.evaluate("localStorage['gm:syncStatus']"));[st(a,'L%d'%i,'') for i in range(6)];a.wait_for_timeout(1500)
     pick(f,'cont','draft');pick(a,'cont','0.55');a.wait_for_timeout(1500);f.wait_for_timeout(1500);focus(a);focus(f)
     chk('同時改不同項目兩邊都留著',all(opts(x)['thr']==0.55 and opts(x)['onStop']=='draft' for x in (a,f)),[opts(a),opts(f)])
     a.evaluate('__ccmPause(true)');a.wait_for_timeout(1500);focus(f);chk('暫停也同步',paused(f));f.evaluate('__ccmPause(false)');f.wait_for_timeout(1500);focus(a);chk('恢復也同步',not paused(a))

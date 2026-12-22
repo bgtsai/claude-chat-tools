@@ -9,7 +9,8 @@ A Tampermonkey userscript for claude.ai. It shows how full the context is, conti
 | **Context usage** | Shows the usage in the header, with a details panel and a colored light at the bottom of the window. Adds `[ctx 45% · 450k · Firefox]` to your messages so Claude knows it too. If the same chat is open in two browsers, only the one you last sent from acts on its own; the other takes over after 3 idle minutes |
 | **/context grid** | Folds the output of /context into a button that opens a 10×10 grid |
 | **Auto-continue** \* | When Claude finishes a batch, the script answers "continue", or "stop" if the next batch would go over your threshold |
-| **Handoff** \* | Asks Claude to save its work and write an opening message, then renames the old chat, opens a new one in the same Project, and sends the message |
+| **Handoff** \* | Asks Claude to save its work and write an opening message, then renames the old chat, opens a new one in the same Project, and sends the message. You can choose the name, model and effort of the new chat |
+| **Opening message** | Keeps one fixed opening message for each Project. It is added in front when moving to a new chat. When you start a chat yourself, press Insert opening on the Project page |
 | **Countdown** | A full-screen flip clock until your usage limit resets |
 | **Send after reset** | Sends the script's own messages that the limit blocked, and continues a turn that was cut off |
 | **Settings sync** | Keeps the same settings in all your browsers, stored in your own private GitHub repo. Off by default, see [how to set it up](#settings-sync) |
@@ -49,7 +50,7 @@ Optional. If you use claude.ai in several browsers, they can share the same sett
 
 | | |
 |---|---|
-| **Synced** | Stop threshold, when stopping, auto handoff, language, pause |
+| **Synced** | Stop threshold, when stopping, auto handoff, opening messages, language, pause |
 | **Not synced** | Auto-allow, the token, your chats, the progress of each chat |
 | **Stored in** | Your own private GitHub repo, in one file named `claude-chat-tools.json`. Never sent to the script author or anyone else |
 
@@ -79,4 +80,6 @@ To stop, press Stop under Settings sync in each browser, then delete the token o
 - **Lights.** Yellow from 45%, red from the stop threshold, blue when Claude suggests a new chat. A flowing light means automation is paused.
 - **Where the number comes from.** The usage the server reports. If that cannot be read, the last /context plus an estimate of everything since.
 - **When the script stays out.** It does nothing on its own in chats whose title starts with `(old)`, or whose last message is more than 14 days old. With the same chat open in two tabs, only one of them acts.
+- **Settings of the new chat.** Tell Claude the name, model or effort you want for the next chat, and it passes them to the script in the agreed format. Otherwise the name gets the next number, and the model and effort stay the same as in the old chat. If a model cannot be chosen or costs extra, the new chat is opened anyway and its first message says so. claude.ai remembers the last model and effort used, so the next chat you start yourself will use them too.
+- **Opening message.** Edit it in the panel of any chat in that Project. Nothing is added if it is not set. It is stored in your browser, and also in your private repo if settings sync is on. Do not put passwords or tokens in it.
 - **Force.** If Claude cannot write the handoff, copy your own opening message and press Force in the panel.

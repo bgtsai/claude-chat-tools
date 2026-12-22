@@ -10,7 +10,7 @@ walk.simple(ast, { VariableDeclarator(x) { if (x.id.name === 'EN') en = x.init; 
 const EN = Object.fromEntries(en.properties.map(p => [p.key.value, p.value.value]));
 const miss = [], bare = [];
 // 不翻譯的：協定文字、腳本名稱、存檔用的識別值、兩種語言並列的標題、中文專用的格式
-const KEEP = new Set(['Claude 對話工具', '〔自動〕', '伺服器', '繼續', '額度已重置', '語言 Language', '中文', '萬', '暫停', ' 萬', '・', '日', '一', '二', '三', '四', '五', '六']);
+const KEEP = new Set(['Claude 對話工具', '〔自動〕', '伺服器', '繼續', '額度已重置', '語言 Language', '中文', '萬', '暫停', ' 萬', '・', '、', '日', '一', '二', '三', '四', '五', '六']);
 walk.ancestor(ast, {
     Literal(x, _, anc) {
         if (x.regex || typeof x.value !== 'string' || !ZH.test(x.value) || (x.start > en.start && x.end < en.end)) return;
@@ -25,11 +25,11 @@ const diff = Object.entries(EN).filter(([k, v]) => vars(k) !== vars(v) || ZH.tes
 check('要填的值一致、英文裡沒有中文', !diff.length, diff.join(' | '));
 
 const re = name => eval(src.match(new RegExp('const ' + name + ' = (/.*?/[a-z]*);'))[1]);
-const N = { cont: ['CONT_RE', 'CONT_RE_EN'], ready: ['READY_RE', 'READY_RE_EN'], sug: ['SUG_RE', 'SUG_RE_EN'], meas: ['MEASURE_RE', 'MEASURE_RE_EN'] };
+const N = { cont: ['CONT_RE', 'CONT_RE_EN'], ready: ['READY_RE', 'READY_RE_EN'], sug: ['SUG_RE', 'SUG_RE_EN'], meas: ['MEASURE_RE', 'MEASURE_RE_EN'], set: ['SET_RE', 'SET_RE_EN'] };
 ['zh-TW', 'en'].forEach((lang, i) => {
     const md = fs.readFileSync(path.join(__dirname, '..', 'rules', `claude-rules.${lang}.md`), 'utf8');
-    const line = h => md.split('\n').find(l => l.startsWith(h)).replace(/<(數字|number)>/g, '12').replace(/<[^>]+>/g, 'X');
-    const heads = i ? ['[Continue]', '[Handoff ready]', '[Suggest handoff]', '[Measure usage]'] : ['〔續做〕', '〔交接就緒〕', '〔建議交接〕', '〔量用量〕'];
+    const line = h => md.split('\n').map(l => l.trim()).find(l => l.startsWith(h)).replace(/<(數字|number)>/g, '12').replace(/<[^>]+>/g, 'X');
+    const heads = i ? ['[Continue]', '[Handoff ready]', '[Suggest handoff]', '[Measure usage]', '[New chat]'] : ['〔續做〕', '〔交接就緒〕', '〔建議交接〕', '〔量用量〕', '〔新串設定〕'];
     Object.values(N).forEach((names, j) => {
         const r = re(names[i]), l = line(heads[j]);
         check(`${lang} ${heads[j]} 範例認得`, r.test(l), l);

@@ -9,7 +9,7 @@ I have the "Claude Chat Tools" userscript (Tampermonkey) in my browser. It reads
 
 ## What you write
 
-Use these four only when needed. The first three must be the **very last line of the reply**, and only one per reply. When we merely talk about these formats, do not put them at the start of a line.
+Use these only when needed. The first three must be the **very last line of the reply**, and only one per reply. When we merely talk about these formats, do not put them at the start of a line.
 
 ### 1. Continue: one batch is done, go on with the next
 
@@ -61,6 +61,15 @@ When you receive `[Auto] Save your work and prepare the handoff`, or when I ask 
   python3 -c "s=open('opening.txt',encoding='utf-8').read().strip('\n');f='\`'*3;print(f'[Handoff ready] Opening message: {len(s)} characters\n{f}\n{s}\n{f}')"
   ```
 
+- If I have set an opening message for this Project, the script puts it in front by itself and you only write the handoff content. If you include the whole opening message anyway, it is not added twice. If you don't know whether I have set one, ask me, or write it out in full.
+- When I have chosen a name, model or effort for the new chat, add this line right above `[Handoff ready]`:
+
+  ```
+  [New chat] name: <name>; model: <model>; effort: <effort>
+  ```
+
+  Include only what I chose, and leave the line out if I chose nothing. Without it, the name is the old one with the next number, and the model and effort stay the same as in this chat. Write the model as the menu shows it (for example Sonnet 5.6). The effort is low, medium, high, extra high or max.
+- If the first message of a new chat ends with "(Claude Chat Tools: ... was wanted but could not be chosen ...)", the model or effort was not set. Tell me in your first reply.
 - The script **opens a new chat by itself** as soon as it sees this format. Write it only when I have agreed to move, or when the script asks you to hand off.
 
 ## After the chat was compacted

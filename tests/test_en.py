@@ -88,9 +88,13 @@ with sync_playwright() as p:
     # 面板：深淺色、沒有中文、沒有截斷
     for dark in (False, True):
         pg = page(br, base(('assistant', 'ok\n[Suggest handoff] At 40%, the stage is finished')), {'autoAllow': True, 'lang': 'en'}, dark=dark, h=1250, scale=2)
-        pg.click('.ccm-meter'); pg.wait_for_timeout(300); txt = pg.inner_text('.ccm-panel').replace('語言 Language', '').replace('中文', '')
+        pg.evaluate("()=>{const a=document.createElement('a');a.href='/project/p1';a.textContent='P';document.querySelector('[data-testid=chat-header]').prepend(a)}")  # 在 Project 裡才有開場白那一段
+        pg.evaluate("__ccmOpening.set('p1','x'.repeat(19999))")
+        pg.click('.ccm-meter'); pg.wait_for_timeout(300); check('有開場白那一段', pg.locator('.ccm-open-edit').count() == 1); txt = pg.inner_text('.ccm-panel').replace('語言 Language', '').replace('中文', '')
         check(f'面板沒有中文 {"深" if dark else "淺"}', not CJK.search(txt), str(CJK.findall(txt))); cut = pg.evaluate(CUT, '.ccm-panel') + pg.evaluate(CUT, '[data-testid=session-title-split]')
-        check(f'面板與頁首沒有截斷 {"深" if dark else "淺"}', not cut, str(cut)); pg.screenshot(path=f'/tmp/en_panel_{name}_{"dark" if dark else "light"}.png')
+        check(f'面板與頁首沒有截斷 {"深" if dark else "淺"}', not cut, str(cut))
+        pg.click('.ccm-open-edit'); cut = pg.evaluate(CUT, '.ccm-sec-open'); check('編輯開場白沒有截斷、沒有中文', not cut and not CJK.search(pg.inner_text('.ccm-sec-open')), str(cut)); pg.click('.ccm-open-cancel')
+        pg.screenshot(path=f'/tmp/en_panel_{name}_{"dark" if dark else "light"}.png')
         if dark: pg.context.close(); continue
         pg.click('.ccm-sec-lang .ccm-seg>button[data-v=zh]'); pg.wait_for_timeout(300)
         check('面板切成中文', '停止門檻' in pg.inner_text('.ccm-panel') and pg.evaluate("JSON.parse(localStorage['ccm:opt']).lang") == 'zh', pg.inner_text('.ccm-panel')[:60])

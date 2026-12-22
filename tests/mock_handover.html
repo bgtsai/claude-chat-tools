@@ -26,6 +26,25 @@ window.__mock={names,opts:JSON.parse(sessionStorage.getItem('mockOpts')||'{}')};
 if(!names['c5d4d1cb-b313-4674-be05-527b63d04d61']){names['c5d4d1cb-b313-4674-be05-527b63d04d61']=window.__mock.opts.start||'自動交接對話串';save();}
 if(window.__mock.opts.dark)document.body.className='dark';
 function el(t,a={},...k){const e=document.createElement(t);for(const[x,y]of Object.entries(a)){if(x==='on')for(const[ev,f]of Object.entries(y))e.addEventListener(ev,f);else e.setAttribute(x,y)}e.append(...k);return e}
+/* 模型選單：預設值存 sessionStorage（真實頁面會記住最後選的），對話串各自記自己的。opts.pick：false＝沒有按鈕、'dead'＝選單打不開、'stuck'＝選了沒反應 */
+const M=()=>window.__mock.opts;const EN=()=>!!M().en;
+const cur=()=>JSON.parse(sessionStorage.getItem('mockPick')||JSON.stringify(M().cur||['Opus 5.6','中']));
+const chatPick={};window.__mock.opened=0;window.__mock.clicked=[];
+const EFF=()=>EN()?['Low','Medium','High','Extra high','Max']:['低','中','高','超高','最高',...(M().extra||[])];
+function picker(get,set){
+ if(M().pick===false)return '';
+ const lab=()=>(EN()?'Model: ':'模型:')+get().join(' ').trim();
+ const b=el('button',{type:'button',class:'mp','aria-label':lab(),style:'position:absolute;left:560px;height:24px'},get().join(' '));
+ const close=()=>document.querySelectorAll('[role=menu]').forEach(m=>m.remove());
+ const pick=(i,v)=>{window.__mock.clicked.push(v);if(M().pick!=='stuck'){const c=get();c[i]=v;if(i===0&&/Haiku/.test(v))c[1]='';set(c);b.setAttribute('aria-label',lab());b.textContent=c.join(' ')}close()};
+ const item=(role,t,sub,f)=>el('div',{role,tabindex:'-1',on:{click:f}},el('span',{},t),el('span',{},sub||''));
+ const menu=(...k)=>{const m=el('div',{role:'menu',style:'position:fixed;left:600px;top:300px;background:#fff;color:#000'},...k);m.addEventListener('keydown',e=>{if(e.key==='Escape')m.remove()});document.body.append(m);return m};
+ b.addEventListener('pointerdown',()=>{if(M().pick==='dead')return;if(document.querySelector('[role=menu]')){close();return}window.__mock.opened++;
+  menu(item('menuitem','Fable 5.2',EN()?'Requires usage credits':'需要使用量額度應對您最艱難的挑戰購買額度',()=>window.__mock.clicked.push('PAID')),
+   ...[['Opus 5.6','適合複雜工作與日常任務'],['Sonnet 5.6','處理較簡單任務時效率最高'],['Haiku 5.5','速度最快']].map(([n,d])=>item('menuitemradio',n,d,()=>pick(0,n))),
+   item('menuitem',EN()?'Effort':'投入程度',get()[1],()=>menu(...(/Haiku/.test(get()[0])?[]:EFF()).map((n,i)=>item('menuitemradio',n,i===1?'推薦':i===4?'4× 或更多使用量':'',()=>pick(1,n))))),
+   item('menuitem',EN()?'More models':'更多模型','',()=>menu(...['Opus 5.5','Opus 5','Sonnet 5.5'].map(n=>item('menuitemradio',n,'',()=>pick(0,n))))))});
+ return b}
 function go(p){history.pushState({},'',p);render()}
 function render(){
  const app=document.getElementById('app');app.replaceChildren();
@@ -45,17 +64,17 @@ function render(){
   window.__mock.redrawTitle=drawTitle;drawTitle();
   const ced=el('div',{role:'textbox','data-testid':'chat-input',contenteditable:'true','aria-label':'撰寫您要傳送給 Claude 的提示'},el('p',{},el('br')));
   // 對話頁也有送出鈕（v0.3.0：手動交接會在舊對話代送請求）
-  app.append(ced,el('div',{'data-cds-part':'send-slot'},el('button',{'aria-label':'傳送訊息',type:'button',on:{click:()=>{window.__mock.sent=ced.innerText;ced.replaceChildren(el('p',{},el('br')))}}},'↑')));
+  app.append(ced,el('div',{'data-cds-part':'send-slot'},el('button',{'aria-label':'傳送訊息',type:'button',on:{click:()=>{window.__mock.sent=ced.innerText;ced.replaceChildren(el('p',{},el('br')))}}},'↑')),picker(()=>chatPick[id]||M().chat||cur(),c=>{chatPick[id]=c}));
  } else if(p.startsWith('/project/')){
   if(window.__mock.opts.noEditor){app.append(el('div',{},'（模擬：Project 頁沒有輸入框）'));return}
   const ed=el('div',{role:'textbox','data-testid':'chat-input',contenteditable:'true','aria-label':'撰寫您要傳送給 Claude 的提示'},el('p',{},window.__mock.opts.draft||el('br')));
   // 模擬真實編輯器：貼上的文字接在既有內容後面（殘留的草稿不會被取代）
   ed.addEventListener('paste',e=>{e.preventDefault();const t=e.clipboardData.getData('text/plain');const keep=[...ed.children].filter(c=>c.textContent.trim());ed.replaceChildren(...keep,...t.split('\n').map(l=>el('p',{},l||el('br'))));slot.replaceChildren(sendBtn)});
   const slot=el('div',{'data-cds-part':'send-slot'});
-  const sendBtn=el('button',{'aria-label':'傳送訊息',type:'button',on:{click:()=>{window.__mock.sent=ed.innerText;const nid='aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';names[nid]='';save();go('/chat/'+nid);
+  const sendBtn=el('button',{'aria-label':'傳送訊息',type:'button',on:{click:()=>{window.__mock.sent=ed.innerText;const nid='aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';names[nid]='';save();window.__mock.sentPick=cur();chatPick[nid]=cur();go('/chat/'+nid);
     setTimeout(()=>{names[nid]='新工作階段';save();window.__mock.redrawTitle()},300);
     setTimeout(()=>{names[nid]='Claude 自動取的標題';save();window.__mock.redrawTitle()},2000);}}},'↑');
-  app.append(el('div',{},'在 小程式集合 中新增工作階段'),ed,slot);
+  app.append(el('div',{},'在 小程式集合 中新增工作階段'),ed,slot,picker(cur,c=>sessionStorage.setItem('mockPick',JSON.stringify(c))));
  }
 }
 addEventListener('popstate',render);render();
