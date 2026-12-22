@@ -321,7 +321,7 @@
         '連線中': 'Wait…',
         '連線': 'Connect',
         '請填 repo 與權杖': 'Enter the repo and the token',
-        '這個 Project 的開場白': 'Opening message',
+        'Project 開場白': 'Opening message',
         '還沒儲存': 'not saved',
         '已設定 {n} 字': '{n} characters',
         '沒有設定': 'not set',
@@ -342,7 +342,6 @@
         '選單裡沒有「{x}」': '"{x}" is not in the menu',
         '「{x}」要另外付費，不自動選': '"{x}" costs extra, so it is not chosen automatically',
         '選了「{x}」但沒有換過去': 'Chose "{x}" but it did not change',
-        '看不懂強度「{x}」': 'Unknown effort "{x}"',
         '（Claude 對話工具：原本要用 {want}，沒選到（{why}），目前是 {now}）': '(Claude Chat Tools: {want} was wanted but could not be chosen ({why}). Now using {now})',
         '不明': 'unknown',
         '選單': 'menu',
@@ -1374,13 +1373,13 @@
         const cur = TOOLS.opening.get(id), s = uiDiv('ccm-ui-sec ccm-sec-open');
         if (openForm && openForm.id !== id) openForm = null;
         const st = openForm && openForm.ta.value.trim() !== cur ? tr('還沒儲存') : cur ? tr('已設定 {n} 字', { n: [...cur].length }) : tr('沒有設定');
-        s.append(uiHead(tr('這個 Project 的開場白'), st));
+        s.append(uiHead(tr('Project 開場白'), st));
         s.append(uiSmall(tr('換到新對話串時，自動加在 Claude 寫的交接內容前面，一起送出')));
         const row = uiDiv('ccm-ui-gap ccm-ui-ctl ccm-sync-btns');
         if (!openForm) {
             row.append(uiBtn(tr('編輯'), 'ccm-open-edit', () => {
                 const ta = document.createElement('textarea'); ta.className = 'ccm-ui-input ccm-ui-area'; ta.rows = 8; ta.maxLength = OPEN_MAX; ta.spellcheck = false; ta.value = cur;
-                ta.setAttribute('aria-label', tr('這個 Project 的開場白')); ta.placeholder = tr('例如要 Claude 先讀哪些檔案、照什麼原則回答');
+                ta.setAttribute('aria-label', tr('Project 開場白')); ta.placeholder = tr('例如要 Claude 先讀哪些檔案、照什麼原則回答');
                 const F = openForm = { id, ta, composing: false, scroll: 0 };
                 ta.addEventListener('compositionstart', () => { F.composing = true; }); ta.addEventListener('compositionend', () => { F.composing = false; });
                 ta.addEventListener('scroll', () => { if (ta.isConnected) F.scroll = ta.scrollTop; });
@@ -1758,6 +1757,7 @@
 .ccm-panel .ccm-sync-step>div:first-child{flex:0 0 1.1em}
 .ccm-panel .ccm-sync-step .ccm-ui-link{margin:0;color:var(--ccm-fg)}
 .ccm-panel .ccm-ui-input{display:block;box-sizing:border-box;width:100%;height:var(--ccm-h);margin-top:var(--ccm-s2);padding:0 var(--ccm-s2);border:1px solid var(--ccm-line);border-radius:var(--ccm-r);background:var(--ccm-base);color:inherit;font:inherit;font-size:var(--ccm-fs-sm)}
+.ccm-panel .ccm-sec-open .ccm-ui-head>div{white-space:nowrap}
 .ccm-panel .ccm-ui-area{height:auto;padding:var(--ccm-s2);line-height:var(--ccm-lh-sm);resize:vertical}
 /* Project 頁輸入框下面的〔填入開場白〕：比頁首膠囊寬，位置由腳本對齊網站的模型按鈕那一排 */
 .ccm-ui.cho-fill{--ccm-pill-w:112px;position:fixed;z-index:5;margin:0}
@@ -2757,6 +2757,7 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
   // 模型與強度是 menuitemradio，「投入程度」「更多模型」是打開子選單的 menuitem。沒有 data-testid，只能靠 role 與文字。
   // claude.ai 會記住最後選的，當成之後新對話的預設（實測重新整理後還在），所以跟目標一樣時完全不碰選單。
   const EFFORTS = [['low', /^(低|low\b)/i], ['xhigh', /^(超高|extra[\s-]*high|x-?high|very high)/i], ['max', /^(最高|max)/i], ['medium', /^(中|med)/i], ['high', /^(高|high)/i]];
+  // 只用來讓中英文互通；認不得的字照網頁上寫的比（claude.ai 以後多一級、改名都不用改這裡）
   const effortOf = (t) => (EFFORTS.find(([, re]) => re.test((t || '').trim())) || [''])[0];
   // 「Opus 5.6適合…」→ { family:'opus', ver:'5.6', name:'Opus 5.6' }。選單項目的名稱與說明黏在一起，只取開頭
   const modelOf = (t) => { const m = (t || '').trim().replace(/^claude\s+/i, '').match(/^([A-Za-z]+)(?:\s*(\d+(?:\.\d+)?))?/); return m ? { family: m[1].toLowerCase(), ver: m[2] || '', name: m[1] + (m[2] ? ' ' + m[2] : '') } : null; };
@@ -2765,7 +2766,8 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
   function pickNow() { // 目前選的 { model:'Opus 5.6', effort:'medium', text:'Opus 5.6 中' }；讀不到回 null
     const b = pickBtn(); if (!b) return null;
     const text = b.getAttribute('aria-label').match(PICK_RE)[1].trim(), m = modelOf(text); if (!m) return null;
-    return { model: m.name, effort: effortOf(text.replace(/^claude\s+/i, '').slice(m.name.length)), text };
+    const e = text.replace(/^claude\s+/i, '').slice(m.name.length).trim();
+    return { model: m.name, effort: effortOf(e) || e, text };
   }
   const sameModel = (want, have) => { const a = modelOf(want), b = modelOf(have); return !!a && !!b && a.family === b.family && (!a.ver || a.ver === b.ver); };
   const PAID = /額度|额度|credit/i; // 「需要使用量額度」：會另外計費，不代替使用者選
@@ -2789,10 +2791,10 @@ html.dark .${CARD_CLASS}, html[data-mode="dark"] .${CARD_CLASS}, html[data-theme
   }
   // 選一項：kind＝model 或 effort。成功回 ''，失敗回原因
   async function pickOne(kind, want) {
-    const isM = kind === 'model', goal = isM ? '' : effortOf(want);
-    if (!isM && !goal) return tr('看不懂強度「{x}」', { x: want });
-    const hit = (x) => (isM ? sameModel(want, x.textContent) : effortOf(x.textContent) === goal);
-    const done = () => { const c = pickNow(); return c && (isM ? sameModel(want, c.model) : c.effort === goal); };
+    const isM = kind === 'model', goal = isM ? '' : effortOf(want), raw = want.trim().toLowerCase();
+    const sameEff = (t) => (goal ? effortOf(t) === goal : t.trim().toLowerCase().startsWith(raw));
+    const hit = (x) => (isM ? sameModel(want, x.textContent) : sameEff(x.textContent));
+    const done = () => { const c = pickNow(); return c && (isM ? sameModel(want, c.model) : sameEff(c.effort)); };
     const b = await softWait(pickBtn, WAIT_ELEMENT_MS); if (!b) return tr('找不到選模型的按鈕');
     if (done()) return '';
     try {
