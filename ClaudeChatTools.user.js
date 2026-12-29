@@ -3,7 +3,7 @@
 // @name:en      Claude Chat Tools
 // @name:zh-TW   Claude 對話工具
 // @namespace    https://github.com/bgtsai/claude-chat-tools
-// @version      0.23.0
+// @version      0.24.0
 // @description  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）
 // @description:en  Tools for claude.ai: context usage in the header, a grid view of /context, automatic handoff to a new chat, and a countdown until your usage limit resets
 // @description:zh-TW  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）
@@ -46,7 +46,7 @@
         return true;
     })()) return;
 
-    const TOOLS_VERSION = '0.23.0';
+    const TOOLS_VERSION = '0.24.0';
     const TOOLS = {}; // 模組之間的介面：handover.run（交接模組）、meter（用量模組的 state 與設定）
     // ════════ 介面語言（v0.17.0）════════
     // 程式裡照常寫中文，用 tr('中文') 包起來；EN 是唯一的英文對照表，{n} 這類是要填的值。少了翻譯就顯示中文，tests/test_i18n.js 會擋下來。
@@ -119,6 +119,10 @@
         '（校正失敗，用估算）': '(Measuring failed, using an estimate.)',
         '續做校正': 'Measuring before continuing',
         '原因：用量 {a}% 已到停止門檻 {b}%。還在等使用者回答的問題寫進交接，到新對話串再問。': 'Reason: usage is at {a}%, the stop threshold is {b}%. Put questions still waiting for my answer into the handoff and ask them in the new chat.',
+        '等交接的時候對話被壓縮了，用量降到 {a}%，不用換串了。請先讀回壓縮前的規則與進度，接著做原本的工作；有要等使用者回答的就停下來等。': 'This chat was compacted while waiting for the handoff. Usage is down to {a}%, so no new chat is needed. Re-read the rules and progress from before the compaction, then continue the original work. If something needs an answer from the user, stop and wait.',
+        '壓縮後接著做': 'Continue after compaction',
+        '（還沒收到〔交接就緒〕，再請一次。）': '(No [Handoff ready] yet, asking once more.)',
+        '（上一次的〔交接就緒〕格式不對，讀不到開場白。）': '(The last [Handoff ready] was not in the right format, so the opening message could not be read.)',
         '交接就緒：開場白要剛好一個程式碼區塊、{n} 字（讀到 {m} 個、{k} 字），不動作': 'Handoff ready: the opening message must be exactly one code block of {n} characters (found {m} blocks, {k} characters). Nothing done',
         '已交接': 'Moved',
         '標題開頭是 (old)：腳本在這串不會自動做任何事': 'The title starts with (old): the script does nothing on its own here',
@@ -429,6 +433,8 @@
         STALE_DAYS: 14,               // v0.9.0：最後一則超過這麼多天的對話串不自動（使用者定，2026-12-02；翻舊資料用）
         LOCK_MS: 120000,              // v0.9.0：同一串開兩個分頁時，自動送出的鎖多久過期（拿到鎖的分頁被關掉，另一邊要能接手）
         TAKEOVER_MS: 180000,          // v0.18.0：最後送訊息的是別的瀏覽器時，對話停這麼久沒動才由這邊接手（使用者定，2026-12-16）
+        AWAIT_RETRY_MS: 600000,       // v0.24.0：請 Claude 準備交接後，對話停這麼久沒動、也沒等到〔交接就緒〕→ 再請一次（只一次），再停這麼久就不等了
+        AWAIT_MAX_MS: 12 * 3600000,   // v0.24.0：「正在等交接」的紀錄最多留這麼久；更久以前的只清掉，不送任何訊息
         TITLE_WAIT_MS: 20000,         // v0.9.0：讀不到標題時先不自動、最多等這麼久（舊對話載入時標題可能比對話樹晚出現）
         CUT_WINDOW_MS: 300000,        // v0.10.2：送出後這麼久內出現額度用完＝這一輪被切斷（重置後要送「繼續」）
         INPUT_STABLE_MS: 60000,       // v0.9.0：重置後要把輸入框的字送出去，字要這麼久沒變才當作寫好了（使用者定）
@@ -455,15 +461,18 @@
         // 手動交接：代送請求，記下「等〔交接就緒〕」；成功回 true
         // kind：manual＝使用者按交接鈕；suggest＝Claude 寫了〔建議交接〕、自動交接開著。兩者〔交接就緒〕後都接著開新串
         // over＝用量到停止門檻（v0.16.0），note 是接在後面的原因
-        requestHandoff: async (kind, note) => {
+        requestHandoff: async (kind, note, again) => {   // again＝1：等太久再請的那一次（v0.24.0）
             const cid = curCid(); if (!cid) return false;
-            const ok = await fillSend(autoPre() + tr('請歸檔、準備交接內容，完成後用〔交接就緒〕格式附上開場白。') + '\n' + (note ? note + '\n' : '') + tagText(), tr('交接請求'), { await: kind || 'manual' });
-            if (ok) save('await:' + cid, kind || 'manual');
+            const ok = await fillSend(autoPre() + tr('請歸檔、準備交接內容，完成後用〔交接就緒〕格式附上開場白。') + '\n' + (note ? note + '\n' : '') + tagText(), tr('交接請求'), { await: kind || 'manual', again });
+            if (ok) setAwait(cid, kind || 'manual', again);
             return ok;
         } };
     PAGE.__ccm = state; // 給除錯用（Claude in Chrome 讀得到）
 
     const load = (k, d) => { try { const v = localStorage.getItem(LS + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } };
+    // v0.24.0：記下「正在等交接」一律走這裡。awaitAt 記什麼時候開始等、再請過幾次；只有 await 沒有 awaitAt＝舊版留下的。
+    // leaf＝開始等的時候對話停在哪一則：之後使用者自己開口，就當作他接手了
+    const setAwait = (cid, kind, n) => { save('await:' + cid, kind); save('awaitAt:' + cid, { t: Date.now(), n: n || 0, leaf: state.leaf || '' }); };
     const save = (k, v) => { try { localStorage.setItem(LS + k, JSON.stringify(v)); } catch (e) { /* 存不了不影響顯示 */ } };
 
     // ── 0. 自動觸發的總閘（v0.9.0，使用者定案 2026-12-02）──
@@ -989,7 +998,7 @@
             if (sent) { if (cur && cur.t === pd.t) localStorage.removeItem(LS + 'pend:' + cid); }
             else if (cur && cur.t === pd.t) { cur.next = Date.now() + 30000; save('pend:' + cid, cur); } // 別的自動送出正在進行等原因沒送成：留著，等一下再試（送出時又被擋會由 fillSend 重記一筆）
             if (sent) {
-                if (pd.extra && pd.extra.await) save('await:' + cid, pd.extra.await);
+                if (pd.extra && pd.extra.await) setAwait(cid, pd.extra.await, pd.extra.again);
                 if (pd.text === '/context') state.pendManual = { cid, idx: state.last && state.last.calib ? state.last.calib.idx : -1, t: Date.now(), why: tr('額度重置後補送') };
             }
             state.resendLog = { t: now, msg: (sent ? tr('已補送：') : tr('補送失敗：')) + pd.text.split('\n')[0] };
@@ -1442,7 +1451,7 @@
         const gap = tail && TOOLS.lang() === 'en' ? ' ' : ''; // 英文兩句之間要空一格
         const msg = autoPre() + (stop ? tr('停：') + stop + gap + tail + '\n' + stopLine2(kind) : tr('繼續（第 {n} 次）。', { n: n + 1 }) + gap + tail);
         const ok = await fillSend(msg + '\n' + tagText(), tr('自動續做'));
-        if (ok && stop && kind !== 'max' && autoHandoffOn(o)) save('await:' + cid, 1);
+        if (ok && stop && kind !== 'max' && autoHandoffOn(o)) setAwait(cid, 1);
         state.contLog = { t: Date.now(), msg: msg.split('\n')[0], ok };
     }
     // 回傳 true＝這一輪由續做流程處理（含要不要送 /context），一般的自動 /context 不再插手
@@ -1488,7 +1497,11 @@
             return true;
         }
         const last = trunk[trunk.length - 1];
-        if (last && last.sender === 'assistant') { const t = textOf(last), rm = readyIn(t); if (rm) { handleReady(cid, last, t, rm); return true; } }
+        markSeen(cid, last);
+        let bad = false; // 〔交接就緒〕的格式不對（字數、區塊數）
+        if (last && last.sender === 'assistant') { const t = textOf(last), rm = readyIn(t); if (rm) { if (handleReady(cid, last, t, rm)) return true; bad = true; } }
+        if (!bad && handleReadyBefore(cid, trunk)) return true;
+        if (handleAwait(cid, trunk, bad) || bad) return true;
         if (handleSuggest(cid, trunk)) return true;
         if (handleMeasure(cid, trunk)) return true;
         const info = contInfo(trunk);
@@ -1556,9 +1569,9 @@
         return { text: bm[1], set: parseSet(txt) };
     }
     function handleReady(cid, last, txt, rm) {
-        if (load('ready:' + cid, '') === last.uuid) return;
+        if (load('ready:' + cid, '') === last.uuid) return true;
         const pr = parseReady(txt, rm);
-        if (pr.err) { state.err = pr.err; render(); return; } // 不記成已處理：每輪重檢、錯誤訊息一直留著
+        if (pr.err) { state.err = pr.err; render(); return false; } // 不記成已處理：每輪重檢、錯誤訊息一直留著
         const bm = [null, pr.text];
         save('ready:' + cid, last.uuid);
         state.handoffText = bm[1]; state.handoffSet = pr.set;
@@ -1573,6 +1586,65 @@
             TOOLS.handover.run(bm[1], { auto: true, set: pr.set });
         }
         render();
+        return true;
+    }
+
+    // ── 4d-2. 等交接時卡住（v0.24.0，使用者定案 2026-12-29）──
+    // 起因：Claude 寫完〔交接就緒〕，背景工作結束又讓它多回一則，最後一則就不是〔交接就緒〕了；「正在等交接」又一直留著，
+    // 〔建議交接〕、到門檻代送全部被它擋住，人不在就永遠停在那裡。
+    const isNotice = t => /^\s*(<task-notification|\[SYSTEM NOTIFICATION)/.test(t); // 系統叫醒 Claude 的通知，不是使用者打的
+    // 使用者自己開口的最後一則（〔自動〕、/ 指令、系統通知、只有工具結果的都不算）
+    function spokeIdx(trunk) {
+        for (let i = trunk.length - 1; i >= 0; i--) {
+            const m = trunk[i]; if (m.sender !== 'human') continue;
+            const t = textOf(m).trim(), files = (m.content || []).some(b => b.type === 'image' || b.type === 'document') || (m.attachments || []).length || (m.files || []).length;
+            if ((t || files) && !isAuto(t) && !t.startsWith('/') && !isNotice(t)) return i;
+        }
+        return -1;
+    }
+    const awaitFresh = at => !!at && !at.old && Date.now() - at.t <= CFG.AWAIT_MAX_MS;
+    // 〔交接就緒〕後面又多了幾則 Claude 的回覆：往回找，找到使用者最後一次開口為止。
+    // 只在「正在等交接」或「這個分頁親眼看到這一輪做完」時動手：打開舊對話串來看，不會突然開出新對話串
+    function handleReadyBefore(cid, trunk) {
+        const last = trunk[trunk.length - 1], from = spokeIdx(trunk);
+        if (!turnDone(last)) return false;                             // 還在做：等它停下來，不然新對話串開了、舊的還在動
+        for (let i = trunk.length - 2; i > from; i--) {
+            const m = trunk[i]; if (m.sender !== 'assistant') continue;
+            const t = textOf(m), rm = readyIn(t); if (!rm) continue;
+            if (load('ready:' + cid, '') === m.uuid) return false;       // 已經處理過（例如開新串失敗後使用者繼續用這串）
+            if (!(load('await:' + cid, 0) && awaitFresh(load('awaitAt:' + cid, null))) && last.uuid === overSeen[cid]) return false;
+            if (parseReady(t, rm).err) return false;
+            return handleReady(cid, m, t, rm);
+        }
+        return false;
+    }
+    // 正在等交接、但還沒等到。回傳 true＝這次已經動手，後面的流程不要再動
+    let awaitTimer = null;
+    function handleAwait(cid, trunk, bad) {
+        const aw = load('await:' + cid, 0); if (!aw) return false;
+        const at = load('awaitAt:' + cid, null), now = Date.now(), last = trunk[trunk.length - 1], L = state.last;
+        const drop = why => { save('await:' + cid, 0); localStorage.removeItem(LS + 'awaitAt:' + cid); state.awaitLog = { t: now, why }; render(); };
+        const later = ms => { clearTimeout(awaitTimer); awaitTimer = setTimeout(scheduleRefresh, ms + 500); };
+        if (!at) { save('awaitAt:' + cid, { t: now, n: 0, old: true }); later(CFG.AWAIT_RETRY_MS); return false; } // 舊版留下的：停太久只清掉，不送訊息
+        if (now - at.t > CFG.AWAIT_MAX_MS) { drop('expired'); return false; }
+        if (at.leaf) { const k = trunk.findIndex(m => m.uuid === at.leaf); if (k < 0 || spokeIdx(trunk) > k) { drop('user'); return false; } }
+        if (!last || last.sender !== 'assistant' || state.live === 'running') return false;
+        const squeezed = !at.old && turnDone(last) && L.lastCompact && L.lastCompact.afterAt > at.t && L.pct < opts().thr;
+        // 使用者正在打字時 fillSend 不會送、回 false：記錄復原，過一會再看
+        // 等的時候被壓縮、用量已經降下來：不用換串了，請 Claude 接著做。使用者自己按交接鈕的照樣要換，改成馬上再請一次
+        if (squeezed && aw !== 'manual') {
+            drop('compacted');
+            fillSend(autoPre() + tr('等交接的時候對話被壓縮了，用量降到 {a}%，不用換串了。請先讀回壓縮前的規則與進度，接著做原本的工作；有要等使用者回答的就停下來等。', { a: P(L.pct) }) + '\n' + tagText(), tr('壓縮後接著做'))
+                .then(ok => { if (!ok && !load('pend:' + cid, null)) { save('await:' + cid, aw); save('awaitAt:' + cid, at); later(CFG.INPUT_STABLE_MS); } });
+            return true;
+        }
+        const idle = state.own && state.own.cid === cid ? now - Math.max(state.own.seen, at.t) : 0; // 從「停住」和「開始等」較晚的那個算起：剛送出、對話還沒更新時不能算停很久
+        if (!(squeezed && !at.n) && idle < CFG.AWAIT_RETRY_MS) { later(CFG.AWAIT_RETRY_MS - idle); return false; }
+        if (at.old || at.n) { if (!at.old) save('over:' + cid, 1); drop('none'); return false; } // 已經請過兩次：到門檻的代送也不再補一次
+        save('awaitAt:' + cid, { ...at, t: now, n: 1 });                         // 先記再送：送到一半又重讀對話時不會送兩次
+        TOOLS.meter.requestHandoff(aw === 1 ? 'over' : aw, bad ? tr('（上一次的〔交接就緒〕格式不對，讀不到開場白。）') : tr('（還沒收到〔交接就緒〕，再請一次。）'), 1)
+            .then(ok => { if (!ok && !load('pend:' + cid, null)) { save('awaitAt:' + cid, at); later(CFG.INPUT_STABLE_MS); } });
+        return true;
     }
 
     // ── 5. 頁首標籤：⌄ 右邊、「交接對話串」左邊 ──
