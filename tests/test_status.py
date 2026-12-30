@@ -30,7 +30,7 @@ with sync_playwright() as p:
         ('平常','好了。',300000,{},('正常','normal')),
         ('黃燈、沒建議','好了。',470000,{},('快到停止門檻','near the stop threshold')),
         ('紅燈、沒建議','好了。',520000,{},('已到停止門檻','reached the stop threshold')),
-        ('門檻選 40%、用量 42%','好了。',420000,{'thr':0.4},('已到停止門檻','reached the stop threshold')),
+        ('門檻選 55%、用量 56%','好了。',560000,{'thr':0.55},('已到停止門檻','reached the stop threshold')),
         ('有建議、不亮紅燈',SUG,300000,{},('Claude 建議換串','Claude suggests a new chat')),
         ('有建議、紅燈',SUG,520000,{},('Claude 建議換串','Claude suggests a new chat'))]:
         pg=br.new_context().new_page();pg.goto(BASE+'/mode/x');post('/x',tree(txt))

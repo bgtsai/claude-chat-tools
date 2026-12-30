@@ -6,20 +6,21 @@ SRC=open(sys.argv[1],encoding='utf-8').read()
 MUT={
  'no_gap':[('            || (calib && gapBetween(trunk, calib.idx, trunk.length));','            ;')],
  'no_log':[('        const lastCompact = logCompactions(cid, trunk, cals);','        const lastCompact = null;')],
- 'no_resume_word':[("textOf(m).trim().startsWith(AUTO_PREFIX + '額度已重置')","false")],
+ 'no_resume_word':[("isAutoReset(textOf(m))","false")],
 }
 if len(sys.argv)>2:
     for a,b in MUT[sys.argv[2]]: assert SRC.count(a)==1,a; SRC=SRC.replace(a,b)
+import time;T0=time.time()-7200
 CID='aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';BASE='http://127.0.0.1:8767'
 CTX=lambda tot,msg:'## Context Usage\n\n**Model:** x  \n**Tokens:** %s / 1m (40%%)\n\n| Category | Tokens | Percentage |\n|---|---|---|\n| Messages | %s | 26.9%% |\n'%(tot,msg)
 def T(*ms):
-    """每則 (sender, text, 分鐘, 工具呼叫數)；分鐘＝建立時間（從 2026-12-09 12:00 UTC 起算）"""
+    """每則 (sender, text, 分鐘, 工具呼叫數)；分鐘＝建立時間（從 2 小時前起算；寫死日期的話，14 天後會被「太舊不自動」擋住）"""
     out=[];prev="00000000-0000-4000-8000-000000000000"
     for i,m in enumerate(ms):
         snd,txt=m[0],m[1];mi=m[2] if len(m)>2 else i;k=m[3] if len(m)>3 else 0
         c=[{"type":"text","text":txt}]+[{"type":"tool_use","input":{}} for _ in range(k)]
         out.append({"uuid":"u%d"%i,"parent_message_uuid":prev,"sender":snd,"content":c,"attachments":[],
-                    "created_at":"2026-12-09T%02d:%02d:00Z"%(12+mi//60,mi%60)});prev="u%d"%i
+                    "created_at":time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime(T0+mi*60))});prev="u%d"%i
     return {"current_leaf_message_uuid":prev,"chat_messages":out}
 def put(t): urllib.request.urlopen(urllib.request.Request(BASE+'/x',data=json.dumps(t).encode(),method='POST')).read()
 res={}
@@ -51,7 +52,7 @@ with sync_playwright() as p:
     chk('舊的 80% 改用 50%',pg.evaluate("window.__ccmOpts&&window.__ccmOpts().thr")==0.5,pg.evaluate("window.__ccmOpts&&window.__ccmOpts().thr"))
     pg.click('#ccm-badge');pg.wait_for_timeout(300)
     segs=pg.evaluate("[...document.querySelectorAll('.ccm-sec-cont .ccm-seg')[0].querySelectorAll('button')].map(x=>x.textContent)")
-    chk('門檻選項 40～55%',segs==['40%','45%','50%','55%'],segs);b.close()
+    chk('門檻選項 50～65%',segs==['50%','55%','60%','65%'],segs);b.close()
     # 4. 壓縮紀錄：壓縮前 576k，之後 37 次工具呼叫、中間隔 40 分鐘，壓縮後實測 205k
     b,pg=page(p,name,T(('human',X,0),*cal('576k','430k',1),('human','做',2),('assistant','好',3,37),('human','再做',45),('assistant','好',46),*cal('205k','58k',47),('assistant','好',48)))
     lg=pg.evaluate("JSON.parse(localStorage.getItem('ccm:compactLog')||'[]')")

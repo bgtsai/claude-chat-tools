@@ -21,6 +21,13 @@ def tree(cid):
     # 分支外的訊息不應計入
     side={"uuid":'x1',"parent_message_uuid":'m1',"sender":'assistant',"content":[{"type":"text","text":"中"*99999}]}
     return {"current_leaf_message_uuid":msgs[-1]["uuid"],"chat_messages":msgs+[side]}
+# 事件：{"desc":新的在前,"more":一律給下一頁,"data":[…舊到新]}；沒設定就回空的
+def events(p):
+    import urllib.parse as u
+    e=MODE.get('events')
+    if not e:return {}
+    q=u.parse_qs(u.urlparse(p).query);n=int(q['limit'][0]);i=int(q.get('cursor',['0'])[0]);d=e['data'][::-1] if e.get('desc') else e['data'];MODE['evq'].append([n,i])
+    r=d[i:i+n];return {"data":r,"next_cursor":str(i+len(r)) if (i+n<len(d) or e.get('more')) else None}
 PAGE='''<html><body style="background:#fff"><div data-testid="chat-header"><div data-testid="session-title-split" style="display:flex;align-items:center"><h2><button>標題</button></h2><button aria-haspopup="menu" style="width:28px;height:28px">v</button><button class="cho-btn">交接對話串</button></div></div>
 <script>window.__redraw=()=>{const s=document.querySelector('[data-testid=session-title-split]');s.innerHTML=s.innerHTML.replace(/<span[^>]*ccm-meter[^>]*>.*?<\/span>/,'')}</script><div data-testid="chat-input" contenteditable="true"></div><script>/* Enter 由編輯器自己送出、不經過送出鈕（真實頁面推測如此，所以 Enter 要另外攔） */document.querySelector('[data-testid=chat-input]').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();const d=e.currentTarget;window.__sent=(window.__sent||[]).concat(d.innerText);d.innerText=''}})</script>
 <button data-testid="chat-input-send" onclick="window.__sent=(window.__sent||[]).concat(document.querySelector('[data-testid=chat-input]').innerText);document.querySelector('[data-testid=chat-input]').innerText=''">send</button>
@@ -38,12 +45,14 @@ class H(http.server.BaseHTTPRequestHandler):
     def log_message(self,*a):pass
     def do_GET(self):
         p=self.path
-        if p.startswith('/mode/'):MODE['tree']=p[6:];MODE['custom']=None;MODE['sess']=None;MODE['slist']=None;self._s(b'ok','text/plain')
+        if p.startswith('/mode/'):MODE['tree']=p[6:];MODE['custom']=None;MODE['sess']=None;MODE['slist']=None;MODE['events']=None;MODE['evq']=[];self._s(b'ok','text/plain')
+        elif p=='/evq':self._s(json.dumps(MODE.get('evq') or []).encode(),'application/json')
         elif p.startswith('/lang/'):MODE['lang']=p[6:];self._s(b'ok','text/plain')
         elif p.startswith('/chat/') and 'nosess=1' in p:self._s(PAGE.replace('.then(()=>fetch("/v1/code/sessions/cse_TEST?omit_bound_device=true"))','').encode(),'text/html')   # v0.10.5：改版後頁面不 GET 工作階段
         elif p.startswith('/chat/') and 'hdr=ren' in p:self._s((PAGE2+REN).encode(),'text/html')   # v0.10.7：點標題變成沒有 testid 的輸入框
         elif p.startswith('/chat/'):self._s((PAGE3 if 'hdr=banner' in p else PAGE2 if 'hdr=new' in p else PAGE).encode(),'text/html')
         elif p.startswith('/v1/code/sessions?'):MODE['listq']=p;self._s((MODE.get('slist') or '{"data":[]}').encode(),'application/json')   # v0.12.0 用 tag 查工作階段
+        elif p.startswith('/v1/code/sessions/') and '/events' in p:self._s(json.dumps(events(p)).encode(),'application/json')   # v0.25.2 每一步的用量
         elif p.startswith('/v1/code/sessions/'):self._s((MODE.get('sess') or '{}').encode(),'application/json')   # v0.12.0 工作階段（伺服器實際用量）
         elif p.endswith('/usage'):self._s((MODE.get('usage') or '{}').encode(),'application/json')   # v0.7.0 額度冷卻：用量端點
         elif '/chat_conversations?' in p:self._s((MODE.get('list') or '[]').encode(),'application/json')   # v0.10.6 對話清單
@@ -53,6 +62,7 @@ class H(http.server.BaseHTTPRequestHandler):
         n=int(self.headers.get('content-length',0)); body=self.rfile.read(n).decode()
         if self.path=='/usage': MODE['usage']=body or None
         elif self.path=='/list': MODE['list']=body or None
+        elif self.path=='/events': MODE['events']=json.loads(body) if body else None;MODE['evq']=[]
         elif self.path=='/sess': MODE['sess']=body or None
         elif self.path=='/slist': MODE['slist']=body or None
         else: MODE['custom']=body or None

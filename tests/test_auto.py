@@ -67,6 +67,7 @@ with sync_playwright() as p:
     box="document.addEventListener('DOMContentLoaded',()=>{const d=document.createElement('div');d.innerHTML='<p>Claude 要讀取 bgtsai/x</p><button onclick=\"window.__c=(window.__c||[]).concat(1)\">允許一次</button><button onclick=\"window.__c=(window.__c||[]).concat(2)\">一律允許</button><button>拒絕</button>';document.body.append(d);const e=document.createElement('div');e.innerHTML='<button onclick=\"window.__c=(window.__c||[]).concat(9)\">Allow</button>';document.body.append(e)})"
     b,pg=page(p,name,base(),opt={'autoAllow':True},pre=KB+box)
     chk('優先按一律允許、沒有拒絕鈕的不按',pg.evaluate('window.__c||[]')==[2],pg.evaluate('window.__c||[]'))
+    pg.wait_for_timeout(9000)   # v0.22.0 起按完要等 4～8 秒確認卡片有沒有消失才記
     chk('記錄',pg.evaluate("JSON.parse(localStorage.getItem('ccm:allowlog:%s')||'[]').length"%CID)==1);b.close()
     b,pg=page(p,name,base(),pre=box)
     chk('預設關不按',pg.evaluate('window.__c||[]')==[]);b.close()

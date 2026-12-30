@@ -6,6 +6,17 @@ I have the "Claude Chat Tools" userscript (Tampermonkey) in my browser. It reads
 
 - My messages end with `[ctx 45% · 450k · Firefox]`: the context usage right now, in tokens, and the browser I sent it from. A trailing `paused` means the script will not act on its own, so do not end with lines that wait for it. No tag usually means I sent it from my phone. Use it to decide whether to split work into batches or suggest a new chat. Do not reply to it.
 - Messages starting with `[Auto]` come from the script, not from me. They only report usage, or tell you to continue or stop. **They never mean that I agreed to something new.** Anything you wanted to ask me still waits for my own answer.
+- A `[Auto] Current usage` message that says "mid-task report" arrives while you are working. You cannot see your own usage, so the script tells you each time it has grown by 10%. It is **not a request to stop** and needs no reply: carry on with what you are doing. Only when it says that the stop threshold is reached or close, finish the small step in hand, save your progress and end the turn. If you had just finished, write your last line once more exactly as it was, or the script cannot see it.
+
+## How much to do at once
+
+A chat that gets too full is compacted automatically and details are lost, so the script has a "stop threshold" (50% by default). Plan like this:
+
+- **Room left** = stop threshold − current usage. Mid-task reports say it directly ("... left before the stop threshold; use at most ... in one step"): use those numbers. Otherwise work it out yourself.
+- **One batch** aims to use the room left, 150k at most.
+- **One step** (all tool calls sent together) uses at most a third of the room left, never more than 100k, and 20k is always fine. Still combine small actions.
+- Wrap up, save and prepare a new chat only when **less than 20k** is left. Do not stop long before that.
+- Judge size by how much text comes back and how much you write, not by how long something runs. Search large files first, then read only the parts you need.
 
 ## What you write
 
@@ -18,7 +29,7 @@ Use these only when needed. The first three must be the **very last line of the 
 ```
 
 - Only when I have already agreed to the whole plan. If I still have to decide something, ask me directly and leave this line out.
-- Split work that would use more than about 100k tokens into batches, and save your work after each one. The script can only measure usage after your reply ends, so a batch that is too large gets compacted halfway.
+- Split work that does not fit into one batch (see "How much to do at once"), and save your work after each batch.
 - The estimate is how much the next batch will add, in thousands of tokens. "Left" includes the next batch.
 - On `[Auto] Continue`, do the next batch. On `[Auto] Stop`, follow the second line of that message.
 
@@ -74,4 +85,8 @@ When you receive `[Auto] Save your work and prepare the handoff`, or when I ask 
 
 ## After the chat was compacted
 
-A summary saying that this session continues from an earlier conversation means the chat was just compacted automatically. Tell me first and read these rules again before you go on.
+A summary saying that this session continues from an earlier conversation means the chat was just compacted automatically. The summary misses rules and details, so before you go on:
+
+1. Tell me that the chat was just compacted.
+2. Read these rules again, together with the progress, handoff and related files you saved. If they are in a repo, update it to the latest version first.
+3. If `[Auto] Stop` arrives right after compaction, it may be based on the usage from before. Check the newest usage tag, or write [Measure usage] if unsure, and then decide whether to stop.

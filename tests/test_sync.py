@@ -92,8 +92,8 @@ def run(cr,ff):
     global TREE
     gh=GH();a=op(cr,gh);f=op(ff,gh)
     chk('第一次建立檔案',gh.text is not None and gh.items['thr']['v']==0.5,gh.text)
-    pick(a,'cont','0.45');a.wait_for_timeout(1500);focus(f)
-    chk('改一邊另一邊跟著變',opts(f)['thr']==0.45 and gh.items['thr']['v']==0.45,[opts(f),gh.text])
+    pick(a,'cont','0.55');a.wait_for_timeout(1500);focus(f)
+    chk('改一邊另一邊跟著變',opts(f)['thr']==0.55 and gh.items['thr']['v']==0.55,[opts(f),gh.text])
     # v0.23.0 開場白：兩邊各改不同的 Project 都留著；清空也會同步、不會被舊內容補回來
     st=lambda p,i,t:p.evaluate("([i,t])=>__ccmOpening.set(i,t)",[i,t]);gt=lambda p,i:p.evaluate("i=>__ccmOpening.get(i)",i)
     st(a,'p1','甲的開場白');st(f,'p2','乙的開場白');a.wait_for_timeout(1500);f.wait_for_timeout(1500);focus(a);focus(f)
@@ -106,24 +106,24 @@ def run(cr,ff):
     a.evaluate("()=>{const o=JSON.parse(localStorage.getItem('ccm:opt'));}");a.click('.ccm-sec-allow [role=switch]');a.wait_for_timeout(1500);focus(f)
     chk('自動允許授權與權杖不上傳',opts(a)['autoAllow'] and not opts(f)['autoAllow'] and 'autoAllow' not in gh.items and TOKEN not in gh.text,gh.text)
     n=gh.puts()
-    a.evaluate("async()=>{for(let i=0;i<20;i++){document.querySelector('.ccm-sec-cont [data-v=\"'+['0.4','0.5'][i%2]+'\"]').click();await new Promise(z=>setTimeout(z,60))}}");a.wait_for_timeout(1800)
+    a.evaluate("async()=>{for(let i=0;i<20;i++){document.querySelector('.ccm-sec-cont [data-v=\"'+['0.55','0.5'][i%2]+'\"]').click();await new Promise(z=>setTimeout(z,60))}}");a.wait_for_timeout(1800)
     chk('連改 20 次只傳一兩次',1<=gh.puts()-n<=2 and gh.items['thr']['v']==0.5,gh.puts()-n)
     # 另一個瀏覽器在抓完之後、寫入之前先寫了
     def other(): d=json.loads(gh.text);d['items']['lang']=IT('en',9e12);gh.text=json.dumps(d);gh.sha+=1
-    gh.before=other;pick(a,'cont','0.45');a.wait_for_timeout(2500)
-    chk('同時寫入不會互相蓋掉',gh.items['thr']['v']==0.45 and gh.items.get('lang',{}).get('v')=='en' and opts(a)['lang']=='en',gh.text)
+    gh.before=other;pick(a,'cont','0.55');a.wait_for_timeout(2500)
+    chk('同時寫入不會互相蓋掉',gh.items['thr']['v']==0.55 and gh.items.get('lang',{}).get('v')=='en' and opts(a)['lang']=='en',gh.text)
     # 上傳中再改（PUT 還沒回來時改）：傳完再傳一次
     a.evaluate("localStorage.setItem('ccm:syncPoll',JSON.stringify({tab:'z',t:9e15}))")   # 定時抓先交給別的分頁，免得剛好補上
-    a.evaluate("()=>{const g=GM_xmlhttpRequest;let n=0;window.GM_xmlhttpRequest=q=>{if(q.method==='PUT'&&!n++){const l=q.onload;q={...q,onload:r=>{document.querySelector('.ccm-sec-cont [data-v=\"0.4\"]').click();setTimeout(()=>l(r),900)}}}g(q)}}")
-    pick(a,'cont','0.5');a.wait_for_timeout(3500);chk('上傳中再改也會傳',gh.items['thr']['v']==0.4,gh.items);close(a,f)
+    a.evaluate("()=>{const g=GM_xmlhttpRequest;let n=0;window.GM_xmlhttpRequest=q=>{if(q.method==='PUT'&&!n++){const l=q.onload;q={...q,onload:r=>{document.querySelector('.ccm-sec-cont [data-v=\"0.55\"]').click();setTimeout(()=>l(r),900)}}}g(q)}}")
+    pick(a,'cont','0.5');a.wait_for_timeout(3500);chk('上傳中再改也會傳',gh.items['thr']['v']==0.55,gh.items);close(a,f)
     # 較新版寫的欄位、值
-    gh=GH();gh.set({'future':IT('x',5),'thr':IT(0.6,9e12),'onStop':IT('archive',7)},extra=1);a=op(cr,gh);pick(a,'cont','handoff');a.wait_for_timeout(1500);d=json.loads(gh.text)
-    chk('看不懂的欄位原樣保留',d['extra']==1 and d['items'].get('future')==IT('x',5) and d['items'].get('thr')==IT(0.6,9e12) and d['items']['onStop']['v']=='handoff' and opts(a)['thr']==0.5,gh.text);close(a)
-    gh=GH();gh.text='{"version":1,"items":{}}';a=op(cr,gh);pick(a,'cont','0.4');a.wait_for_timeout(1500);chk('看不懂的檔案不覆寫',gh.text=='{"version":1,"items":{}}',gh.text)
+    gh=GH();gh.set({'future':IT('x',5),'thr':IT(0.9,9e12),'onStop':IT('archive',7)},extra=1);a=op(cr,gh);pick(a,'cont','handoff');a.wait_for_timeout(1500);d=json.loads(gh.text)
+    chk('看不懂的欄位原樣保留',d['extra']==1 and d['items'].get('future')==IT('x',5) and d['items'].get('thr')==IT(0.9,9e12) and d['items']['onStop']['v']=='handoff' and opts(a)['thr']==0.5,gh.text);close(a)
+    gh=GH();gh.text='{"version":1,"items":{}}';a=op(cr,gh);pick(a,'cont','0.55');a.wait_for_timeout(1500);chk('看不懂的檔案不覆寫',gh.text=='{"version":1,"items":{}}',gh.text)
     chk('失敗在面板看得到','沒有覆寫' in a.inner_text('.ccm-sec-sync'),a.inner_text('.ccm-sec-sync'));close(a)
     # 錯誤與補傳
-    gh=GH();gh.set({});a=op(cr,gh);gh.mode='offline';pick(a,'cont','0.4');a.wait_for_timeout(1500);chk('斷網時本機照用',opts(a)['thr']==0.4 and '連不上' in a.inner_text('.ccm-sec-sync'))
-    gh.mode='';a.evaluate("window.dispatchEvent(new Event('online'))");a.wait_for_timeout(1200);focus(a);chk('恢復連線補傳',gh.items['thr']['v']==0.4,gh.text)
+    gh=GH();gh.set({});a=op(cr,gh);gh.mode='offline';pick(a,'cont','0.55');a.wait_for_timeout(1500);chk('斷網時本機照用',opts(a)['thr']==0.55 and '連不上' in a.inner_text('.ccm-sec-sync'))
+    gh.mode='';a.evaluate("window.dispatchEvent(new Event('online'))");a.wait_for_timeout(1200);focus(a);chk('恢復連線補傳',gh.items['thr']['v']==0.55,gh.text)
     for m,k in (('auth','權杖失效不追打'),('rate','限流時不追打')):
         gh.mode=m;focus(a);n=len(gh.log);[focus(a) for _ in range(3)];chk(k,len(gh.log)==n and a.evaluate("JSON.parse(localStorage['gm:syncStatus']).error")==m,[len(gh.log)-n]);gh.mode='';a.evaluate("localStorage.setItem('gm:syncStatus','{}')")
     close(a)
@@ -137,11 +137,11 @@ def run(cr,ff):
     gh=GH();a=op(cr,gh,cfg=False);a.wait_for_timeout(4000);chk('沒設定就不連線',gh.log==[] and len(sent(a))==1,[gh.log,sent(a)]);close(a)
     TREE=IDLE
     # 定時抓：兩個分頁只由一個做，沒有焦點也會更新
-    gh=GH();gh.set({});a=op(cr,gh,src=QUICK);a2=op(cr,gh,src=QUICK,ctx=a.context);gh.set({'thr':IT(0.4,9e12)});n=len(gh.log);a.wait_for_timeout(6200)
-    chk('定時抓會更新、同瀏覽器的分頁也跟上',opts(a)['thr']==0.4 and opts(a2)['thr']==0.4,[opts(a),opts(a2)]);chk('定時抓只由一個分頁做',len(gh.log)-n<=5,len(gh.log)-n);close(a)
+    gh=GH();gh.set({});a=op(cr,gh,src=QUICK);a2=op(cr,gh,src=QUICK,ctx=a.context);gh.set({'thr':IT(0.55,9e12)});n=len(gh.log);a.wait_for_timeout(6200)
+    chk('定時抓會更新、同瀏覽器的分頁也跟上',opts(a)['thr']==0.55 and opts(a2)['thr']==0.55,[opts(a),opts(a2)]);chk('定時抓只由一個分頁做',len(gh.log)-n<=5,len(gh.log)-n);close(a)
     # 從面板連線
     for b,dark in ((cr,False),(ff,True)):
-        gh=GH();gh.set({'thr':IT(0.4,5),'paused':IT(False,5)});a=op(b,gh,ls={'paused':True},cfg=False,dark=dark);a.click('#ccm-badge');a.wait_for_timeout(300)
+        gh=GH();gh.set({'thr':IT(0.55,5),'paused':IT(False,5)});a=op(b,gh,ls={'paused':True},cfg=False,dark=dark);a.click('#ccm-badge');a.wait_for_timeout(300)
         a.click('.ccm-sync-repo');a.keyboard.type('https://github.com/me/da');a.evaluate("__ccmPause(true);localStorage.removeItem('ccm:optAt')");a.keyboard.type('ta')
         chk('重畫面板不打斷輸入',a.input_value('.ccm-sync-repo')=='https://github.com/me/data',a.input_value('.ccm-sync-repo'))
         t=a.inner_text('.ccm-sec-sync');L=a.evaluate("[...document.querySelectorAll('.ccm-sync-step a')].map(x=>x.href+' '+x.target)")
@@ -150,7 +150,7 @@ def run(cr,ff):
         a.click('.ccm-sync-go');a.wait_for_timeout(300);chk('沒填權杖會提示','請填' in a.inner_text('.ccm-sec-sync'))
         a.fill('.ccm-sync-token','wrong');a.click('.ccm-sync-go');a.wait_for_timeout(700);chk('權杖錯會提示、不存下來','權杖無效' in a.inner_text('.ccm-sec-sync') and a.evaluate("localStorage.getItem('gm:sync')") is None)
         gh.private=False;a.fill('.ccm-sync-token',TOKEN);a.click('.ccm-sync-go');a.wait_for_timeout(700);chk('公開 repo 擋下','公開' in a.inner_text('.ccm-sec-sync'),a.inner_text('.ccm-sec-sync'));gh.private=True
-        a.click('.ccm-sync-go');a.wait_for_timeout(1000);t=a.inner_text('.ccm-sec-sync');chk('連線成功、套用遠端設定','已同步' in t and TOKEN not in t and 'me/data' in t and opts(a)['thr']==0.4,t)
+        a.click('.ccm-sync-go');a.wait_for_timeout(1000);t=a.inner_text('.ccm-sec-sync');chk('連線成功、套用遠端設定','已同步' in t and TOKEN not in t and 'me/data' in t and opts(a)['thr']==0.55,t)
         chk('連上同步不會解除原本的暫停',paused(a) and gh.items['paused']['v'] is True,gh.text)
         if SHOT: a.locator('.ccm-sec-sync').scroll_into_view_if_needed();a.screenshot(path=SHOT+'/on-%s.png'%b.browser_type.name)
         chk('連線後收起步驟',a.locator('.ccm-sync-step').count()==0 and '門檻、停下來時' in t,t)

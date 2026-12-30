@@ -83,8 +83,8 @@ def run(cr,ff):
     logs="Object.keys(localStorage).filter(k=>k.startsWith('ccm:allowlog')).length"
     put(idle);a=op(cr,pre=ON);f=op(ff,pre=ON);a.wait_for_timeout(3500)
     for x in (a,f): x.evaluate(CARD)
-    a.wait_for_timeout(5000);la,lf=a.evaluate(logs),f.evaluate(logs);chk('不負責的不按授權',la==0,[la,lf]);chk('負責的照樣按授權',lf==1,[la,lf])
-    typ(a,'hi');a.wait_for_timeout(1200);n1=a.evaluate(logs)
+    a.wait_for_timeout(12000);la,lf=a.evaluate(logs),f.evaluate(logs);chk('不負責的不按授權',la==0,[la,lf]);chk('負責的照樣按授權',lf==1,[la,lf])
+    typ(a,'hi');a.wait_for_timeout(11000);n1=a.evaluate(logs)
     chk('剛從這邊送出就換這邊負責',n1==1 and sent(a)[-1].rstrip().endswith('・Chrome]'),[n1,sent(a)]);close(a,f)
     # 補送與重置
     PEND="localStorage.setItem('ccm:pend:%s',JSON.stringify({text:'補送測試',who:'x',after:'',t:1,next:0}))"%CID

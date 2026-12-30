@@ -4,10 +4,10 @@ import json,os,sys,urllib.request
 from playwright.sync_api import sync_playwright
 SRC=open(sys.argv[1],encoding='utf-8').read().replace('CTX_WAIT_MS: 30000','CTX_WAIT_MS: 2500')
 MUT={  # 改壞版：每一條新規則各拿掉一次，對應的測試要 FAIL
- 'old_formula':[('const C = calib ? calib.total + k * (estNow - calib.before) : fixed + k * estNow;','const C = fixed + k * estNow;'),
+ 'old_formula':[('const Cest = calib ? calib.total + k * (estNow - calib.before) : fixed + k * estNow;','const Cest = fixed + k * estNow;'),
                 ("const k = calib ? kc.k : (g && g.k ? g.k : CFG.DEFAULT_K);","const k = calib ? calib.k : (g && g.k ? g.k : CFG.DEFAULT_K);")],
  'every_low_is_cut':[("(c.messages < cals[i - 1].messages * CFG.COMPACT_DROP || (low(c) && !low(cals[i - 1])))","(c.messages < cals[i - 1].messages * CFG.COMPACT_DROP || low(c))")],
- 'no_measure':[('        if (handleMeasure(cid, trunk)) return true;\n','')],
+ 'no_measure':[("        if (handleMeasure(cid, trunk)) { trace('measure'); return true; }\n",'')],
  'no_stale':[('(near || !calib || stale)','(near || !calib)')],
  'old_recheck':[('(calib && pct - calib.total / calib.win >= CFG.AUTO_RECHECK_STEP)','(calib && pct >= 0.65 && calib.total / calib.win < 0.60)')],
  'save_borrowed_k':[("kc.trusted ? { fixed: calib.fixed, k: kc.k,","true ? { fixed: calib.fixed, k: kc.k,")],

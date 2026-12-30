@@ -4,12 +4,12 @@ import json,os,sys,urllib.request
 from playwright.sync_api import sync_playwright
 SRC=open(sys.argv[1],encoding='utf-8').read()
 MUT={
- 'no_server':[('        const su = await serverUsage(cid);','        const su = null;')],
+ 'no_server':[('        const su0 = await serverUsage(cid);','        const su0 = null;')],
  'no_taglist':[("            if (!sid) {\n                const r = await origFetch('/v1/code/sessions?tags='","            if (false) {\n                const r = await origFetch('/v1/code/sessions?tags='")],
  'no_skip_ctx':[('&& !(state.last && state.last.server)) maybeAutoContext','&& true) maybeAutoContext')],
  'measure_ctx':[("        if (state.last && state.last.server) {\n            fillSend(","        if (false) {\n            fillSend(")],
  'measure_always':[("        if (state.last && state.last.server) {\n            fillSend(","        if (state.last) {\n            fillSend(")],
- 'no_server_log':[("        if (verdict === 'compact') {",'        if (false) {')],
+ 'no_server_log':[("        else if (verdict === 'compact') {",'        else if (false) {')],
 }
 if len(sys.argv)>2:
     for a,b in MUT[sys.argv[2]]: assert SRC.count(a)==1,a; SRC=SRC.replace(a,b)

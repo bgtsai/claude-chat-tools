@@ -5,16 +5,16 @@ from playwright.sync_api import sync_playwright
 SRC=open(sys.argv[1],encoding='utf-8').read()
 MUT={   # 壞版名稱：(改法, 應該失敗的那一項)
  'zero_ok':("if (!(su.used > 0)) return 'bad';","",'第一次就讀到 0 用估算'),
- 'guess30':("if (su.b && su.b !== prev.b) { localStorage","if (true) { localStorage",'大減但沒有分界：不算壓縮'),
+ 'guess30':("if (!su.st && su.b && su.b !== prev.b) { localStorage","if (true) { localStorage",'大減但沒有分界：不算壓縮'),
  'no_branch':("if (!prev || branched || ","if (!prev || ",'換分支照樣採用'),
  'never_accept':("if (trunk.length >= low.n + 2 && ","if (false && ",'走完一輪還是低就採用'),
  'accept_now':("trunk.length >= low.n + 2 && last","trunk.length >= low.n && last",'同一則再讀還是低：不採用'),
- 'auto_in_doubt':("if (state.last && state.last.doubt) return; // v0.19.2","// v0.19.2",'可疑時不自動交接'),
+ 'auto_in_doubt':("if (state.last && state.last.doubt) { trace('doubt'); return; } // v0.19.2","// v0.19.2",'可疑時不自動交接'),
  'no_retry':("        if (doubt) retryUsage(cid, state.leaf);\n","",'畫面不動也會自己重讀回來'),
  'retry_forever':("suTry.n >= CFG.SU_RETRY_MAX","suTry.n >= 99",'最多重讀 3 次'),
  'store_bad':("su && !doubt ? logServerCompaction","su ? logServerCompaction",'異常值不存'),
  'use_bad':("!doubt ? su.used : onTrunk","true ? su.used : onTrunk",'讀到 0 用上次的值＋新增'),
- 'no_lag':("const b = lag ? prev.b : su.b;","const b = su.b;",'用量慢半拍也記得到壓縮'),
+ 'no_lag':("const b = lag ? prev.b : su.b;","const b = su.b;",'等過之後才降也算壓縮'),
  'no_label':("doubt ? '估算（伺服器這次的數字異常）' : ","",'面板寫估算'),
 }
 WANT=None
@@ -58,7 +58,7 @@ with sync_playwright() as p:
     post('/sess',SESS(452416));pg.wait_for_timeout(7500);l=L(pg)
     chk('重讀到正常值就換回來',l['C']==452416 and not l['doubt'],l['C']);b.close()
     # 2. 一直是 0：最多重讀 3 次，走完好幾輪也不採用
-    b,pg=page(p,name,T(Q,A),SESS(400000));step(pg,T(Q,A,Q),0);n=[];pg.on('request',lambda r:'cse_TEST' in r.url and n.append(1))
+    b,pg=page(p,name,T(Q,A),SESS(400000));step(pg,T(Q,A,Q),0);n=[];pg.on('request',lambda r:'cse_TEST?' in r.url and n.append(1))
     pg.wait_for_timeout(22000);chk('最多重讀 3 次',1<=len(n)<=4,len(n))
     step(pg,T(Q,A,Q,A,Q,A),0);chk('一直是 0 永遠不採用',L(pg)['C']>=400000 and L(pg)['doubt'],L(pg)['C']);b.close()
     # 畫面不動（動了會順便觸發重算，分不出是不是重讀的功勞）：等它安靜下來才把伺服器改回正常
@@ -77,6 +77,10 @@ with sync_playwright() as p:
     chk('用量慢半拍也記得到壓縮',L(pg)['C']==220265 and len(g)==1 and g[0]['before']==633180 and g[0]['b']=='B1',[L(pg)['C'],g])
     step(pg,T(Q,A,Q,A,Q),100000,'B1');chk('壓縮過的串：同一個分界再大減算異常',L(pg)['doubt'] and len(log(pg))==1,L(pg)['C'])
     step(pg,T(Q,A,Q,A,Q),90000,'B2');chk('第二次壓縮照樣記',len(log(pg))==2 and L(pg)['C']==90000,log(pg));b.close()
+    # 分界換了、走完一輪還是沒降：照讀到的用；之後才降也認得出是壓縮
+    b,pg=page(p,name,T(Q,A),SESS(633180));step(pg,T(Q,A,Q),633180,'B1');w=L(pg)['doubt'];step(pg,T(Q,A,Q,A,Q,A),640000,'B1');d=L(pg)
+    chk('有記號但沒降：先等，走完一輪照讀到的用',w and d['C']==640000 and not d['doubt'],[w,d['C'],d['doubt']])
+    step(pg,T(Q,A,Q,A,Q,A,Q,A),200000,'B1');g=log(pg);chk('等過之後才降也算壓縮',len(g)==1 and g[0]['before']==640000 and L(pg)['C']==200000,[g,L(pg)['C']]);b.close()
     # 6. 換分支：對話變短，直接採用
     b,pg=page(p,name,T(Q,A,Q,A),SESS(480000));step(pg,T(Q,A,tag='b'),200000);chk('換分支照樣採用',L(pg)['C']==200000 and log(pg)==[],L(pg)['C']);b.close()
     # 7. 可疑時不動作，正常後照常

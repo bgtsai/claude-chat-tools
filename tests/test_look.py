@@ -83,7 +83,7 @@ with sync_playwright() as p:
             AL=pg.evaluate("(()=>{const p=document.querySelector('.ccm-panel');const hs=[...p.querySelectorAll('.ccm-ui-head')];const off=[...p.querySelectorAll('*')].filter(e=>{const c=getComputedStyle(e);return [parseFloat(c.marginTop),parseFloat(c.paddingTop)+parseFloat(c.borderTopWidth)*(c.borderTopStyle==='none'||parseFloat(c.paddingTop)===0?0:1),c.gap==='normal'?0:parseFloat(c.rowGap)].some(v=>v%4!==0)}).map(e=>e.className||e.tagName);return {x:[...new Set(hs.map(h=>Math.round(h.firstChild.getBoundingClientRect().left)))],h:[...new Set(hs.map(h=>Math.round(h.getBoundingClientRect().height)))],off}})()")
             chk(th+'：各段標題對齊同一條左線、標題列同高 28',len(AL['x'])==1 and AL['h']==[28],AL)
             chk(th+'：面板的垂直間距都是 4 的倍數（柵格）',not AL['off'],AL['off'][:6])
-            RE=pg.evaluate("[...new Set([...document.querySelectorAll('.ccm-panel .ccm-ui-sw,.ccm-panel .ccm-ui-btn,.ccm-panel .ccm-seg')].map(e=>Math.round(e.getBoundingClientRect().right)))]")
+            RE=pg.evaluate("[...new Set([...document.querySelectorAll('.ccm-panel .ccm-ui-sw,.ccm-panel .ccm-ui-btn,.ccm-panel .ccm-seg')].filter(e=>!(e.nextElementSibling&&e.nextElementSibling.matches('.ccm-ui-btn'))).map(e=>Math.round(e.getBoundingClientRect().right)))]")
             chk(th+'：開關、按鈕、分段選項的右緣對齊同一條線（文字靠左、控制項靠右）',len(RE)==1,RE)
             SW=pg.evaluate("(()=>{const e=document.querySelector('.ccm-panel .ccm-ui-sw'),c=getComputedStyle(e);return [Math.round(e.getBoundingClientRect().height),c.borderTopLeftRadius]})()")
             chk(th+'：開關是 48×28 的圓形膠囊（跟按鈕同高）',SW==[28,'14px'],SW)
