@@ -3,7 +3,7 @@
 // @name:en      Claude Chat Tools
 // @name:zh-TW   Claude 對話工具
 // @namespace    https://github.com/bgtsai/claude-chat-tools
-// @version      0.25.1
+// @version      0.25.2
 // @description  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）
 // @description:en  Tools for claude.ai: context usage in the header, a grid view of /context, automatic handoff to a new chat, and a countdown until your usage limit resets
 // @description:zh-TW  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）
@@ -46,7 +46,7 @@
         return true;
     })()) return;
 
-    const TOOLS_VERSION = '0.25.1';
+    const TOOLS_VERSION = '0.25.2';
     const TOOLS = {}; // 模組之間的介面：handover.run（交接模組）、meter（用量模組的 state 與設定）
     // ════════ 介面語言（v0.17.0）════════
     // 程式裡照常寫中文，用 tr('中文') 包起來；EN 是唯一的英文對照表，{n} 這類是要填的值。少了翻譯就顯示中文，tests/test_i18n.js 會擋下來。
@@ -69,6 +69,8 @@
         '伺服器實際用量（每輪讀）': 'server, read every turn',
         '估算（伺服器這次的數字異常）': 'estimate (bad server reading)',
         '此對話串的 /context': '/context in this chat',
+        '伺服器每一步的實際用量': 'server, read every step',
+        '剛壓縮過，等下一次的用量': 'just compacted, waiting for the next reading',
         '元素': 'element',
         // 其餘依出現順序
         '請歸檔、準備交接內容，完成後用〔交接就緒〕格式附上開場白。': 'Save your work and prepare the handoff, then reply with the opening message in the [Handoff ready] format.',
@@ -111,6 +113,10 @@
         '手動校正': 'manual',
         '已校正用量（{why}）。': 'Usage measured ({why}).',
         '目前用量（{why}）。': 'Current usage ({why}).',
+        '途中回報，停止門檻 {t}%': 'mid-task report, stop threshold {t}%',
+        '只是回報，不是停，也不用回覆：接著做手上的事。這一輪如果剛好做完了，把剛才的最後一行原樣再寫一次。': 'This is only a report, not a stop, and needs no reply: carry on with what you are doing. If you had just finished this turn, repeat its last line exactly.',
+        '已經到停止門檻：把手上這一小步收好、存好進度就結束這一輪，不要再開始新的。': 'The stop threshold is reached: finish the small step in hand, save your progress and end this turn. Do not start anything new.',
+        '途中回報用量': 'Mid-task usage report',
         '回報用量': 'Report usage',
         '校正失敗，用估算（{why}）。': 'Measuring failed, using an estimate ({why}).',
         '校正補送': 'Measurement follow-up',
@@ -164,7 +170,7 @@
         '停止門檻': 'Stop threshold',
         '用量到這條線就亮紅燈、請 Claude 歸檔交接（自動交接開著時）；自動續做加上下一批會超過也停。離自動壓縮的位置太近時會自己調低': 'At this usage the light turns red, Claude is asked to hand off (if Auto handoff is on), and auto-continue stops. It is lowered automatically when it is too close to the point where the chat gets compacted',
         '這一串到 {a}% 會被壓縮，實際用 {b}%': 'This chat gets compacted at {a}%, so {b}% is used',
-        '還讀不到這一串的壓縮點，先用 {b}%': 'The compaction point of this chat is not known yet, so {b}% is used',
+        '曾經有對話到 {a}% 就被壓縮，實際用 {b}%': 'Chats have been compacted at {a}% before, so {b}% is used',
         '下載紀錄': 'Save log',
         '複製紀錄': 'Copy log',
         '紀錄': 'Log',
@@ -408,8 +414,9 @@
         DEFAULT_WINDOW: 1000000,      // 上下文視窗（/context 的「/ 1m」）
         // v0.16.0：實際壓縮點約 64 萬（2026-12-16 伺服器用量 63.3 萬的下一輪就壓縮；可能是 80 萬的 80%），不是先前推論的 78 萬
         WARN_PCT: 0.45,               // 開始提醒的用量（黃）
-        THR_DEF: 0.60,                // 停止門檻的預設（使用者定 2026-12-30）
-        HIGH_PCT: 0.50,               // 不知道這一串的壓縮點、也沒有實測紀錄時，門檻最高到這裡：看過最低約 64 萬 − 歸檔交接約 10 萬 − 緩衝 4 萬
+        THR_DEF: 0.50,                // 停止門檻的預設。v0.25.0 改過 60%，但曾在 63.4% 就壓縮，剩下的不夠歸檔交接
+        HIGH_PCT: 0.50,               // 舊格式的壓縮紀錄（沒有 grow）只在不會把門檻壓到這以下時才採用
+        COMPACT_LOW: 0.634,           // 這台沒有實測紀錄時當作最低壓縮點：伺服器寫 78.4 萬，卻曾在 63.4 萬、66.0 萬就壓縮，所以伺服器的值不能單獨信
         COMPACT_MARGIN: 0.13,         // 門檻最高只到「實測最低壓縮點 − 這麼多」
         COMPACT_MAX_TOOLS: 15,        // 壓縮前最後一次讀到用量之後，工具呼叫超過這麼多次的紀錄不拿來定門檻（那一輪可能又長了很多）
         COMPACT_MAX_GROW: 0.05,       // 壓縮前最後一次讀到用量之後，對話又長了視窗的這麼多以上 → 那個用量遠低於真正的壓縮點，不拿來定門檻（v0.18.1）
@@ -429,6 +436,11 @@
         AUTO_RECHECK_TOOLS: 40,       // 上次校正後工具呼叫累積這麼多次就再送 /context（v0.8.0：截圖、工具輸出估算漏算，估算漲不動時 10% 條件永遠不成立）
         TAG_ON_SEND: true,            // 送出訊息時在尾端附用量標記，讓 Claude 每輪讀得到（使用者定案，2026-11-12）
         SU_DROP: 0.7,                 // v0.19.2：沒有壓縮分界、伺服器用量卻少於上次的這個比例 → 讀數異常，要重讀
+        LIVE_MS: 20000,               // v0.25.2：Claude 工作時每隔多久讀一次每一步的實際用量 (ms)
+        LIVE_STEP: 0.10,              // 比上次告訴 Claude 的多這麼多就在途中回報一次
+        EV_FIRST: 500, EV_MORE: 100,  // 事件一頁幾筆：第一次讀整串／之後只抓新的（一筆可能帶整段工具輸出，頁小一點省流量）
+        EV_PAGES: 80,                 // 一次最多翻幾頁，免得伺服器一直給下一頁時停不下來
+        EV_WAIT_MS: 4000,             // 重算時最多等事件多久 (ms)；第一次讀長對話會超過，先用 context_usage，讀完再重算
         SU_RETRY_MS: 5000,            // 讀數異常時隔這麼久 (ms) 重讀
         SU_RETRY_MAX: 3,              // 同一則訊息最多重讀幾次
         REFRESH_THROTTLE_MS: 1500,
@@ -601,6 +613,21 @@
         return { put, flush, purge, text };
     })();
     TOOLS.log = LOG.put;
+    // 只放一個文字檔的 zip。瀏覽器不會壓 deflate-raw（或沙盒擋住）時照樣做成 zip，只是沒變小
+    async function zipOne(name, txt) {
+        const enc = new TextEncoder(), nm = enc.encode(name), raw = enc.encode(txt), d = new Date();
+        let data = raw, how = 0;
+        try { data = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer()); how = 8; }
+        catch (e) { data = raw; how = 0; LOG.put('error', { at: 'zip', e: String(e).slice(0, 200) }); }
+        let crc = -1; for (const b of raw) { crc ^= b; for (let i = 0; i < 8; i++) crc = crc >>> 1 ^ (crc & 1 ? 0xEDB88320 : 0); }
+        const time = d.getHours() << 11 | d.getMinutes() << 5 | d.getSeconds() >> 1, day = d.getFullYear() - 1980 << 9 | d.getMonth() + 1 << 5 | d.getDate();
+        // 欄位照 zip 規格：[長度, 值]；0x800＝檔名是 UTF-8
+        const pack = f => { const v = new DataView(new ArrayBuffer(f.reduce((n, x) => n + x[0], 0))); let o = 0; for (const [n, x] of f) { if (n === 2) v.setUint16(o, x, true); else v.setUint32(o, x >>> 0, true); o += n; } return new Uint8Array(v.buffer); };
+        const same = [[2, 20], [2, 0x800], [2, how], [2, time], [2, day], [4, ~crc], [4, data.length], [4, raw.length], [2, nm.length], [2, 0]];
+        const head = pack([[4, 0x04034b50], ...same]), dir = pack([[4, 0x02014b50], [2, 20], ...same, [2, 0], [2, 0], [2, 0], [4, 0], [4, 0]]);
+        const end = pack([[4, 0x06054b50], [2, 0], [2, 0], [2, 1], [2, 1], [4, dir.length + nm.length], [4, head.length + nm.length + data.length], [2, 0]]);
+        return new Blob([head, nm, data, dir, nm, end], { type: 'application/zip' });
+    }
     const domNow = () => { const ed = document.querySelector(SEL.input); return { input: !!ed, typed: ed ? ed.innerText.trim().length : -1, send: !!document.querySelector(SEL.send), title: titleText() == null ? null : /^\(old\)/.test(titleText()) ? 'old' : 'ok', meter: !!document.querySelector('.ccm-meter') }; };
     // 一則訊息的樣子：誰、幾個字、有哪些區塊、時間、怎麼結束、像固定格式的那幾行
     const shapeOf = m => {
@@ -611,7 +638,7 @@
     function logCheck(cid, trunk, more) {
         const L = state.last || {}, k = x => load(x + ':' + cid, null), last = trunk[trunk.length - 1], t = last && last.sender === 'assistant' ? textOf(last) : '', rm = readyIn(t);
         const pr = rm ? parseReady(t, rm) : null;
-        LOG.put('check', { tail: (state.rawTail || []).slice(-3).map(shapeOf), n: trunk.length, server: state.suRaw, prev: more.prev, verdict: more.verdict, used: L.C, pct: L.pct && +L.pct.toFixed(4), src: L.source, limit: state.limit && state.limit.at, thr: opts().thr,
+        LOG.put('check', { tail: (state.rawTail || []).slice(-3).map(shapeOf), n: trunk.length, server: state.suRaw, steps: state.evRaw, prev: more.prev, verdict: more.verdict, used: L.C, pct: L.pct && +L.pct.toFixed(4), src: L.source, limit: state.limit && state.limit.at, cap: { at: +opts().cap.at.toFixed(4), from: opts().cap.from }, thr: opts().thr, told: load('told:' + cid, null),
             ready: pr ? pr.err || 'ok' : undefined, live: state.live, gate: gate(), owner: state.own ? { br: state.own.br, paused: state.own.paused, wait: ownerWait(cid) > 0 } : null, otherTab: otherHolds(cid),
             keys: { await: k('await'), awaitAt: k('awaitAt'), ready: String(k('ready') || '').slice(0, 8), cont: String(k('cont') || '').slice(0, 8), over: k('over'), low: k('low'), pend: !!k('pend') }, dom: domNow() });
     }
@@ -619,7 +646,7 @@
     setTimeout(LOG.purge, 15000);
     setInterval(LOG.purge, 3600000);
     // 心跳：分得出「檢查過但沒動」跟「根本沒檢查」。會一直變的放 live，平常合併成一筆
-    setInterval(() => { if (CHAT_RE.test(location.pathname)) LOG.put('beat', { ...domNow(), typed: undefined, hidden: document.hidden, live: state.live, org: !!state.orgId }, { checked: lastRun ? Math.round((Date.now() - lastRun) / 1000) : null, seen: wdSeen }); }, LOG_CFG.BEAT_MS);
+    setInterval(() => { if (CHAT_RE.test(location.pathname)) LOG.put('beat', { ...domNow(), typed: undefined, hidden: document.hidden, live: state.live, list: state.listAs, org: !!state.orgId }, { checked: lastRun ? Math.round((Date.now() - lastRun) / 1000) : null, seen: wdSeen }); }, LOG_CFG.BEAT_MS);
     PAGE.addEventListener('pagehide', () => { LOG.flush(); });
     const otherBrowser = cid => ownerWait(cid) > 0;
     TOOLS.meter.otherBrowser = otherBrowser;
@@ -702,9 +729,10 @@
             const cm = location.pathname.match(CHAT_RE);
             if (!cm || !state.orgId) return;
             const r = await origFetch('/api/organizations/' + state.orgId + '/chat_conversations?limit=' + CFG.LIST_LIMIT, { credentials: 'include' });
+            state.listAs = r.ok ? 'ok' : 'http ' + r.status;
             if (!r.ok) return;
             const c = ((await r.json()) || []).find(x => x && x.uuid === cm[1]);
-            if (!c) return;
+            if (!c) { state.listAs = 'missing'; return; }
             const k = (c.updated_at || '') + '|' + (c.current_leaf_message_uuid || '') + '|' + (c.live_status || '');
             state.live = c.live_status || '';
             if (k !== lsKey) { const first = !lsKey; lsKey = k; if (!first && c.live_status !== 'running') scheduleRefresh(); }
@@ -826,18 +854,89 @@
         } catch (e) { raw.err = String(e).slice(0, 120); return null; }
     }
     /**
+     * v0.25.2：每一步的實際用量。context_usage 在 Claude 工作途中不更新（2026-12-30：標記停在 17%、實際約 70%），
+     * 事件紀錄裡每一步都有：payload.message.usage 的三個輸入欄位相加＝那一步的上下文；壓縮是 payload.subtype=compact_boundary。
+     * 不確定伺服器給的順序，所以看時間決定：舊的在前就記住最後一頁的位置，下次從那裡接；新的在前就翻到讀過的那筆為止。
+     * 存 ev:<cid> = { sid, desc, cur, step:{t,used}, cmps:[{t,pre,id,trig,from}] }。讀不到回 null，照舊用 context_usage。
+     */
+    const evBusy = {};
+    const evNum = v => (v > 0 ? +v : 0);
+    function readSteps(cid, sid) {
+        if (!sid) return Promise.resolve(null);
+        return evBusy[cid] || (evBusy[cid] = readSteps0(cid, sid).finally(() => { delete evBusy[cid]; }));
+    }
+    async function readSteps0(cid, sid) {
+        const old = load('ev:' + cid, null), ev = old && old.sid === sid ? old : { sid, desc: null, cur: '', step: null, cmps: [] };
+        const known = ev.step ? ev.step.t : 0, raw = state.evRaw = { pages: 0, n: 0 }, first = !ev.step;
+        const steps = [], cmps = [];
+        let cur = ev.desc ? '' : ev.cur;
+        try {
+            for (let i = 0; i < CFG.EV_PAGES; i++) {
+                const r = await origFetch('/v1/code/sessions/' + sid + '/events?limit=' + (first ? CFG.EV_FIRST : CFG.EV_MORE) + (cur ? '&cursor=' + encodeURIComponent(cur) : ''), { headers: { 'anthropic-version': '2023-06-01' }, credentials: 'include' });
+                raw.http = r.status; if (!r.ok) return null;
+                const j = await r.json(), d = (j && (j.data || j.events)) || [];
+                raw.pages++; raw.n += d.length;
+                const ts = d.map(e => Date.parse(e.created_at || '')).filter(isFinite);
+                if (ev.desc == null && ts.length > 1 && ts[0] !== ts[ts.length - 1]) ev.desc = ts[0] > ts[ts.length - 1];
+                for (const e of d) {
+                    const p = e.payload || {}, t = Date.parse(e.created_at || ''); if (!isFinite(t)) continue;
+                    if (p.subtype === 'compact_boundary') { const m = p.compact_metadata || {}; cmps.push({ t, pre: evNum(m.pre_tokens), id: String(p.uuid || e.uuid || e.id || t), trig: m.trigger || '' }); continue; }
+                    const u = p.message && p.message.usage; if (!u || p.parent_tool_use_id) continue;   // 有 parent_tool_use_id＝幫手（子代理）自己的上下文，不是這一串的
+                    const used = evNum(u.input_tokens) + evNum(u.cache_creation_input_tokens) + evNum(u.cache_read_input_tokens);
+                    if (used > 0) steps.push({ t, used });
+                }
+                const nx = j && j.next_cursor;
+                if (ev.desc) { if (!nx || !d.length || (known && Math.min(...ts) <= known)) break; }
+                else { if (d.length) ev.cur = cur; if (!nx || !d.length || nx === cur) break; }   // 停在最後一頁的開頭，新的會接在這一頁後面
+                cur = nx;
+            }
+        } catch (e) { raw.err = String(e).slice(0, 120); return null; }
+        steps.sort((a, b) => a.t - b.t);
+        for (const c of cmps) if (!ev.cmps.some(x => x.id === c.id)) { const b = steps.filter(x => x.t <= c.t).pop() || ev.step; ev.cmps.push({ ...c, from: b && b.t <= c.t ? b.t : 0 }); }   // from：壓縮前最後一步的時間，看是不是閒置很久才壓縮
+        ev.cmps = ev.cmps.sort((a, b) => a.t - b.t).slice(-10);
+        const last = steps.pop(); if (last && (!ev.step || last.t >= ev.step.t)) ev.step = last;
+        const cl = ev.cmps[ev.cmps.length - 1], at = t => new Date(t).toTimeString().slice(0, 8);   // 紀錄用：寫成看得懂的時間，才看得出最後一步是多久以前的
+        Object.assign(raw, { desc: ev.desc, step: ev.step && { at: at(ev.step.t), used: ev.step.used }, cmp: cl && { at: at(cl.t), pre: cl.pre, trig: cl.trig } });
+        save('ev:' + cid, ev);
+        return ev.step ? ev : null;
+    }
+    /** 把每一步的用量併進伺服器的讀數。win 沒有就用上次的 */
+    function withStep(cid, su, ev, win) {
+        if (!ev || !ev.step) return su;
+        const cmp = ev.cmps[ev.cmps.length - 1] || null;
+        return { ...(su || { max: win, b: '', lim: 0, sid: ev.sid }), used: ev.step.used, st: ev.step.t, cmp, wait: !!cmp && cmp.t >= ev.step.t };
+    }
+    /** 事件裡的壓縮紀錄寫著壓縮當下的用量（pre_tokens），比「上次讀到的」準，直接拿來定門檻 */
+    function noteCompacts(cid, ev, win) {
+        const log = load('compactLog', []); let add = 0;
+        for (const c of ev.cmps) if (c.pre > 0 && !log.some(e => e.cid === cid && e.b === c.id)) {
+            add++; log.push({ cid, b: c.id, before: c.pre, beforeAt: c.from || c.t, afterAt: c.t, win, tools: 0, gap: !!c.from && c.t - c.from >= CFG.GAP_RECHECK_MS, src: '伺服器', grow: 0, manual: c.trig === 'manual', exact: true });
+        }
+        if (add) save('compactLog', log.slice(-CFG.COMPACT_LOG_MAX));
+    }
+    /**
      * v0.19.2：判斷伺服器這次的用量能不能信。壓縮只認 after_boundary（最近一次壓縮分界的 uuid）換了一個，不再用「少 30%」猜。
      * 2026-12-17 查證：壓縮過的 3 串都有這個欄位、且等於事件裡 compact_boundary 的 uuid；沒壓縮過的 3 串都沒有。
      * 沒有新的分界卻讀到 0 或大減＝讀數異常：2026-12-16 使用者中斷後工作重新啟動，第一次回覆之前讀到 0%；
      * 2026-12-10 也有 41.6% → 26.8% → 42%。小減照樣採用（系統會自己清掉舊的工具結果，不算壓縮）。
-     * 回傳 'ok'｜'compact'（壓縮過）｜'bad'（異常，不能用也不能存）
+     * v0.25.2：有每一步的用量時，記號與時間都要對：壓縮的時間要在上次那一步之後、這一步之前，才算 compact。
+     * 回傳 'ok'｜'compact'（壓縮過）｜'bad'（異常，不能用也不能存）｜'wait'（有壓縮記號、用量還沒降：慢半拍，等下一次）
      */
     function judgeUsage(cid, trunk, su, prev) {
         if (!(su.used > 0)) return 'bad'; // 系統提示與工具一定在，不可能是 0；換了分界也一樣
         // v0.18.1：上次那則使用者訊息已經不在這條線上＝使用者回頭編輯或換了分支，用量變少是因為對話變短
         const branched = !!(prev && prev.h && !trunk.some(m => m.uuid === prev.h));
+        if (su.wait) return 'wait';   // 壓縮之後還沒走過任何一步，手上的是壓縮前的數字
+        const last0 = trunk[trunk.length - 1], drop = !!prev && su.used < prev.used * CFG.SU_DROP;
+        if (su.st) { if (drop && !branched && su.cmp && su.cmp.t > (prev.st || prev.t)) { localStorage.removeItem(LS + 'low:' + cid); return 'compact'; } }
+        else if (prev && !branched && !drop && prev.b !== undefined && su.b && su.b !== prev.b) {
+            // 分界換了、用量沒降：最多等到對話又走完一輪，還是沒降就照讀到的用（壓縮後剩很多，不到三成的差）
+            const w = load('lag:' + cid, null);
+            if (!w || w.b !== su.b || trunk.length < w.n) { save('lag:' + cid, { b: su.b, n: trunk.length }); return 'wait'; }
+            if (!(trunk.length >= w.n + 2 && last0 && last0.sender === 'assistant')) return 'wait';
+        }
         if (!prev || branched || su.used >= prev.used * CFG.SU_DROP) { localStorage.removeItem(LS + 'low:' + cid); return 'ok'; }
-        if (su.b && su.b !== prev.b) { localStorage.removeItem(LS + 'low:' + cid); return 'compact'; }
+        if (!su.st && su.b && su.b !== prev.b) { localStorage.removeItem(LS + 'low:' + cid); return 'compact'; }
         // 不能永遠不信：對話又走完一輪（至少多兩則、最後是 Claude 的），還是一樣低就採用，但不算壓縮
         const low = load('low:' + cid, null), last = trunk[trunk.length - 1];
         if (!low || trunk.length < low.n) { save('low:' + cid, { n: trunk.length }); return 'bad'; }
@@ -848,7 +947,9 @@
     function logServerCompaction(cid, trunk, su, est, k, prev, verdict) {
         const now = Date.now(), n = toolCallsSince(trunk, -1), lastHuman = trunk.filter(m => m.sender === 'human').pop();
         const log = load('compactLog', []);
-        if (verdict === 'compact') {
+        const exact = verdict === 'compact' && su.cmp && log.find(e => e.cid === cid && e.b === su.cmp.id);
+        if (exact) { exact.after = su.used; save('compactLog', log); }
+        else if (verdict === 'compact') {
             log.push({ cid, idx: trunk.length, b: su.b, before: prev.used, beforeAt: prev.t, after: su.used, afterAt: now, win: su.max,
                 tools: Math.max(0, n - (prev.n || 0)), gap: now - prev.t >= CFG.GAP_RECHECK_MS, src: '伺服器',
                 grow: prev.est >= 0 ? Math.round(Math.max(0, est - prev.est) * k) : undefined, // 讀到 before 之後又長了多少（估算）；before ＋ grow 是壓縮點的上限
@@ -859,7 +960,7 @@
         // 等用量真的降下來才算壓縮；直接存新分界的話，之後那次下降會被當成異常。舊版存的沒有 b，直接補上
         const lag = verdict === 'ok' && prev && prev.b !== undefined && prev.b !== su.b && su.used >= prev.used * CFG.SU_DROP && (!prev.h || trunk.some(m => m.uuid === prev.h));
         const b = lag ? prev.b : su.b;
-        save('su:' + cid, { used: su.used, t: now, n, est: Math.round(est), h: lastHuman ? lastHuman.uuid : '', b });
+        save('su:' + cid, { used: su.used, t: now, st: su.st, n, est: Math.round(est), h: lastHuman ? lastHuman.uuid : '', b });
         for (let i = log.length - 1; i >= 0; i--) if (log[i].cid === cid) return log[i];
         return null;
     }
@@ -874,6 +975,7 @@
             suTry.timer = null;
             if (curCid() !== cid || !state.last || !state.last.doubt) return;
             const su = await serverUsage(cid), prev = load('su:' + cid, null);
+            if (su && state.last.st) { if (suTry.key === key) scheduleRefresh(); return; }   // 有每一步的用量：整個重算才讀得到新的
             if (su && su.used > 0 && (!prev || su.used >= prev.used * CFG.SU_DROP || su.b && su.b !== prev.b)) scheduleRefresh();
             else if (suTry.key === key) retryUsage(cid, leaf);
         }, CFG.SU_RETRY_MS);
@@ -913,9 +1015,13 @@
         // 有校正點：從最近一次 /context 的總量起算，只加之後新增的估算 × k（v0.5.0）。
         // 沒有壓縮過時跟舊算法（F ＋ k × 全部估算）代數上相同；壓縮過時舊算法會把壓縮前的訊息全算進去
         const Cest = calib ? calib.total + k * (estNow - calib.before) : fixed + k * estNow;
-        const su = await serverUsage(cid);
+        const su0 = await serverUsage(cid);
+        const evP = readSteps(cid, load('sid:' + cid, '')), ev = await Promise.race([evP, sleep(CFG.EV_WAIT_MS).then(() => 'late')]);
+        if (ev === 'late') evP.then(v => { if (v && curCid() === cid) scheduleRefresh(); });
+        const su = withStep(cid, su0, ev === 'late' ? null : ev, winEst);
+        if (su && su.st) noteCompacts(cid, ev, su.max);
         // v0.19.2：讀數異常就用「上次正常值＋之後新增的估算」，不存、不記壓縮，在背景重讀；正常之前不做自動動作（runAutos）
-        const prevSu = load('su:' + cid, null), verdict = su ? judgeUsage(cid, trunk, su, prevSu) : '', doubt = verdict === 'bad';
+        const prevSu = load('su:' + cid, null), verdict = su ? judgeUsage(cid, trunk, su, prevSu) : '', doubt = verdict === 'bad' || verdict === 'wait';
         const onTrunk = prevSu && prevSu.used > 0 && (!prevSu.h || trunk.some(m => m.uuid === prevSu.h));
         state.limit = su && su.lim ? { cid, at: su.lim / su.max } : state.limit && state.limit.cid === cid ? state.limit : null; // 這次沒讀到就沿用這一串上次的
         const C = !su ? Cest : !doubt ? su.used : onTrunk ? prevSu.used + k * Math.max(0, estNow - (prevSu.est >= 0 ? prevSu.est : estNow)) : Cest;
@@ -929,8 +1035,8 @@
 
         state.last = { cid, t: Date.now(), C: Math.round(C), pct, win, fixed: Math.round(fixed), k: +k.toFixed(3), estNow: Math.round(estNow), msgs: trunk.length,
             calib: calib ? { total: calib.total, messages: calib.messages, idx: calib.idx, ago: trunk.length - 1 - calib.idx } : null,
-            compacted: kc.compacted, kSrc: calib ? kc.src : '', lastCompact: lastCompactAll, server: !!su, doubt, Cest: Math.round(Cest),
-            source: doubt ? '估算（伺服器這次的數字異常）' : su ? '伺服器實際用量（每輪讀）' : calib ? '此對話串的 /context' : (g ? '其他對話串的校正' : '預設值'), switchWorth, suggest: sug ? sug.reason : '' };
+            compacted: kc.compacted, kSrc: calib ? kc.src : '', lastCompact: lastCompactAll, server: !!su, st: su && su.st || 0, verdict, doubt, Cest: Math.round(Cest),
+            source: verdict === 'wait' ? '剛壓縮過，等下一次的用量' : doubt ? '估算（伺服器這次的數字異常）' : su && su.st ? '伺服器每一步的實際用量' : su ? '伺服器實際用量（每輪讀）' : calib ? '此對話串的 /context' : (g ? '其他對話串的校正' : '預設值'), switchWorth, suggest: sug ? sug.reason : '' };
         readOwner(cid, trunk, estNow);
         const ci = contInfo(trunk);
         state.last.autoN = autoCount(trunk);
@@ -974,6 +1080,43 @@
         // v0.12.0：讀得到伺服器實際用量就不用自動送 /context 校正
         if (!autoFlow(cid, trunk, calib) && !(state.last && state.last.server)) maybeAutoContext(cid, trunk, pct, calib);
     }
+
+    // ── 2b. 途中回報（v0.25.2，使用者定案 2026-12-30）──
+    // Claude 看不到自己的用量，一輪做很久時中間沒有任何數字，會一路做到被壓縮。工作途中送的訊息在下一次工具呼叫的空檔就會送達，
+    // 所以由工具量：比上次告訴 Claude 的多 LIVE_STEP、或剛越過停止門檻，就送一則。told:<cid>＝上次告訴它的（任何帶標記的訊息都算，見 noteSend）。
+    let liveBusy = false;
+    async function liveTick() {
+        const cid = curCid(), L = state.last;
+        if (liveBusy || !cid || !L || L.cid !== cid || state.live !== 'running') return;
+        liveBusy = true;
+        try {
+            const ev = await readSteps(cid, load('sid:' + cid, ''));
+            if (!ev || (ev.step && ev.step.t === L.st)) LOG.put('live', { why: ev ? 'same' : 'noread', steps: state.evRaw });   // Claude 在工作、卻一直是同一步：讀不到新的
+            if (!ev || curCid() !== cid || state.last !== L) return;
+            const now = withStep(cid, null, ev, L.win);
+            noteCompacts(cid, ev, L.win);
+            if (now.wait) return;                                              // 剛壓縮、還沒有下一步：數字是舊的
+            if (now.st === L.st) return;
+            if (L.doubt) { scheduleRefresh(); return; }                        // 讀數可疑的由 refresh 重新判斷
+            L.C = now.used; L.pct = now.used / L.win; L.st = now.st; L.server = true; L.source = '伺服器每一步的實際用量'; L.over = L.pct >= opts().thr;
+            render();
+            let told = load('told:' + cid, null);
+            if (told == null || L.pct < told - CFG.LIVE_STEP) { told = L.pct; save('told:' + cid, told); }   // 還沒有起點、或壓縮過：從現在起算
+            const thr = opts().thr, over = L.pct >= thr && told < thr;
+            const why = gate() || (ownerWait(cid) > 0 ? 'owner' : '') || (L.pct - told < CFG.LIVE_STEP - 1e-9 && !over ? 'small' : '');
+            LOG.put('live', { told, thr, why, wait: now.wait }, { used: L.C, pct: +L.pct.toFixed(4) });
+            if (why) return;
+            const ed = document.querySelector(SEL.input);
+            if (!ed || ed.innerText.trim()) return;                            // 使用者在打字：不動，他送出時會帶標記
+            if (!(await autoLock(cid)) || curCid() !== cid) return;
+            await listTick(); if (state.live !== 'running') return;            // 剛好做完了：由 refresh 那邊接手，不多送一則
+            await fillSend(autoPre() + tr('目前用量（{why}）。', { why: tr('途中回報，停止門檻 {t}%', { t: Math.round(thr * 100) }) }) + (L.pct >= thr
+                ? tr('已經到停止門檻：把手上這一小步收好、存好進度就結束這一輪，不要再開始新的。')
+                : tr('只是回報，不是停，也不用回覆：接著做手上的事。這一輪如果剛好做完了，把剛才的最後一行原樣再寫一次。')) + '\n' + tagText(), tr('途中回報用量'));
+        } catch (e) { state.err = 'live: ' + e; LOG.put('error', { at: 'live', e: String(e).slice(0, 200) }); } finally { liveBusy = false; }
+    }
+    setInterval(liveTick, CFG.LIVE_MS);
+    PAGE.__ccmLive = liveTick; // 測試用
 
     // ── 3. 提醒：黃燈（WARN_PCT）起每 +10% 一次；換串划算時標示 ──
     function warnIfNeeded(cid, pct) {
@@ -1230,12 +1373,12 @@
     // v0.18.1：before 是「上次讀到的」用量，之後那一輪又長很多時會遠低於真正的壓縮點，所以長太多的不算。
     // 舊紀錄沒有 grow、分不出真假：只在不會把門檻壓到預設以下時才採用
     const growOk = e => Number.isFinite(e.grow) ? e.grow / e.win <= CFG.COMPACT_MAX_GROW : e.before / e.win >= CFG.HIGH_PCT + CFG.COMPACT_MARGIN;
+    // v0.25.2：伺服器寫的壓縮點與實測最低值取低的（伺服器寫 78.4 萬，曾在 63.4 萬就壓縮）；這台沒有實測紀錄時用 COMPACT_LOW。from＝用到哪一個
     function thrCap() {
-        if (state.limit && state.limit.cid === curCid()) return { at: state.limit.at, server: true, thr: Math.max(CFG.THR_FLOOR, Math.floor((state.limit.at - CFG.COMPACT_MARGIN) * 100 + 1e-9) / 100) };
         const at = load('compactLog', []).filter(e => e && e.src === '伺服器' && !e.wait && !e.gap && !e.manual && e.tools <= CFG.COMPACT_MAX_TOOLS && e.before > 0 && e.win > 0 && growOk(e)).map(e => e.before / e.win);
-        if (!at.length) return { at: 0, thr: CFG.HIGH_PCT };
-        const min = Math.min(...at);
-        return { at: min, thr: Math.max(CFG.THR_FLOOR, Math.floor((min - CFG.COMPACT_MARGIN) * 100 + 1e-9) / 100) };
+        const seen = at.length ? Math.min(...at) : CFG.COMPACT_LOW, srv = state.limit && state.limit.cid === curCid() ? state.limit.at : 0;
+        const min = srv ? Math.min(srv, seen) : seen;
+        return { at: min, from: srv && srv <= seen ? 'server' : at.length ? 'seen' : 'known', srv, thr: Math.max(CFG.THR_FLOOR, Math.floor((min - CFG.COMPACT_MARGIN) * 100 + 1e-9) / 100) };
     }
     // 舊版存的 60～85% 已經在壓縮點附近或之後：改用新的預設。thrSet＝使用者選的，thr＝實際用的
     const opts = () => {
@@ -1911,6 +2054,7 @@
 .ccm-panel .ccm-ui-gap{margin-top:var(--ccm-s2)}
 .ccm-panel .ccm-ui-row{margin-top:var(--ccm-s3);display:flex;align-items:center;justify-content:space-between;gap:var(--ccm-s2)}
 .ccm-panel .ccm-ui-row>.ccm-ui-btn{flex:0 0 auto}
+.ccm-panel .ccm-ui-end{justify-content:flex-end}
 /* 按鈕寬度＝柵格 1 欄（73，四個字以內放得進；更長的字要改 2 欄 .ccm-ui-btn2）；文字置中（使用者 2026-12-10：校正跟其他按鈕大小不一） */
 .ccm-panel .ccm-ui-btn{width:var(--ccm-col);text-align:center;height:var(--ccm-h);padding:0;border-radius:var(--ccm-r);font:inherit;font-size:var(--ccm-fs);line-height:var(--ccm-lh);color:inherit;cursor:pointer;white-space:nowrap}
 .ccm-panel .ccm-ui-btn2{width:calc(var(--ccm-col) * 2 + var(--ccm-s2))}
@@ -2091,7 +2235,7 @@
         const s1 = uiDiv('ccm-sec-cont');
         s1.append(uiDiv('ccm-ui-label', tr('停止門檻')), uiSmall(tr('用量到這條線就亮紅燈、請 Claude 歸檔交接（自動交接開著時）；自動續做加上下一批會超過也停。離自動壓縮的位置太近時會自己調低')));
         const t = uiDiv('ccm-ui-gap ccm-ui-ctl'); t.append(seg(THR_OPTS.map(v => [v, Math.round(v * 100) + '%']), o.thrSet, v => setOpt('thr', v))); s1.append(t);
-        if (o.thr < o.thrSet) s1.append(uiSmall(o.cap.server ? tr('這一串到 {a}% 會被壓縮，實際用 {b}%', { a: P(o.cap.at), b: P(o.thr) }) : o.cap.at ? tr('這台實測過 {a}% 就被壓縮，實際用 {b}%', { a: P(o.cap.at), b: P(o.thr) }) : tr('還讀不到這一串的壓縮點，先用 {b}%', { b: P(o.thr) }), true));
+        if (o.thr < o.thrSet) s1.append(uiSmall(o.cap.from === 'server' ? tr('這一串到 {a}% 會被壓縮，實際用 {b}%', { a: P(o.cap.at), b: P(o.thr) }) : o.cap.from === 'seen' ? tr('這台實測過 {a}% 就被壓縮，實際用 {b}%', { a: P(o.cap.at), b: P(o.thr) }) : tr('曾經有對話到 {a}% 就被壓縮，實際用 {b}%', { a: P(o.cap.at), b: P(o.thr) }), true));
         s1.append(uiDiv('ccm-ui-label', tr('停下來時')), uiSmall(tr('到門檻、連續自動 {n} 次時，請 Claude 做到哪裡再停', { n: CFG.CONT_MAX })));
         const u = uiDiv('ccm-ui-gap ccm-ui-ctl'); u.append(seg([['draft', tr('只記草稿')], ['archive', tr('先歸檔')], ['handoff', tr('歸檔交接')]], effOnStop(o), v => setOpt('onStop', v), null, 4)); s1.append(u); // 4 欄對齊上面的門檻
         out.push(s1);
@@ -2149,10 +2293,13 @@
         if (hasGM) out.push(syncSection());
         const logSec = uiDiv('ccm-ui-sec ccm-sec-log');
         logSec.append(uiHead(tr('紀錄'), tr('最近 {n} 天', { n: LOG_CFG.DAYS })), uiSmall(tr('遇到問題時把這份給 Claude：工具什麼時候檢查、看到什麼、為什麼沒動作。不含對話內文')));
-        const logRow = uiDiv('ccm-ui-row');
+        const logRow = uiDiv('ccm-ui-row ccm-ui-end');
         logRow.append(uiBtn(tr('下載紀錄'), 'ccm-log-save', async () => {
-            const u = URL.createObjectURL(new Blob([await LOG.text(LOG_CFG.DAYS * 24)], { type: 'text/plain' })), a = document.createElement('a'), d = new Date(), z = n => String(n).padStart(2, '0');
-            a.href = u; a.download = 'claude-chat-tools-log_' + BROWSER + '_' + d.getFullYear() + z(d.getMonth() + 1) + z(d.getDate()) + '-' + z(d.getHours()) + z(d.getMinutes()) + '.txt'; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 10000);
+            const a = document.createElement('a'), d = new Date(), z = n => String(n).padStart(2, '0');
+            const name = 'claude-chat-tools-log_' + BROWSER + '_' + d.getFullYear() + z(d.getMonth() + 1) + z(d.getDate()) + '-' + z(d.getHours()) + z(d.getMinutes());
+            // 壓縮檔：純文字附件常會整份放進對話、佔掉用量；壓縮檔 Claude 可以先搜尋、只讀要看的幾行（使用者定 2026-12-30）
+            const u = URL.createObjectURL(await zipOne(name + '.txt', await LOG.text(LOG_CFG.DAYS * 24)));
+            a.href = u; a.download = name + '.zip'; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 10000);
         }), uiBtn(tr('複製紀錄'), 'ccm-log-copy', async e => { const b = e && e.currentTarget, x = await LOG.text(LOG_CFG.DAYS * 24); let ok = true; try { await navigator.clipboard.writeText(x); } catch (y) { ok = false; } if (b) b.textContent = ok ? tr('已複製') : tr('複製失敗'); }));
         logSec.append(logRow); out.push(logSec);
         return out;
@@ -2261,7 +2408,10 @@
         }, 60);
     }
     // v0.10.2：記下這串最後一次送出的時間（使用者、腳本都算）；之後出現額度用完就知道這一輪被切斷
-    function noteSend(ed) { const cid = curCid(); if (cid && ed && ed.innerText.trim() && !ed.innerText.trim().startsWith('/')) save('sentAt:' + cid, Date.now()); }
+    function noteSend(ed) { const cid = curCid(); if (cid && ed && ed.innerText.trim() && !ed.innerText.trim().startsWith('/')) {
+        save('sentAt:' + cid, Date.now());
+        const m = ed.innerText.match(TAG_RE); if (m) save('told:' + cid, parseInt(m[0].slice(5), 10) / 100);   // 這則帶標記：Claude 會讀到這個數字
+    } }
     document.addEventListener('keydown', e => {
         if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return; // 輸入法選字中的 Enter 不算送出
         const ed = e.target && e.target.closest && e.target.closest(SEL.input);
