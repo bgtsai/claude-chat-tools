@@ -3,7 +3,7 @@
 // @name:en      Claude Chat Tools
 // @name:zh-TW   Claude 對話工具
 // @namespace    https://github.com/bgtsai/claude-chat-tools
-// @version      0.25.3
+// @version      0.25.4
 // @description  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）
 // @description:en  Tools for claude.ai: context usage in the header, a grid view of /context, automatic handoff to a new chat, and a countdown until your usage limit resets
 // @description:zh-TW  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）
@@ -46,7 +46,7 @@
         return true;
     })()) return;
 
-    const TOOLS_VERSION = '0.25.3';
+    const TOOLS_VERSION = '0.25.4';
     const TOOLS = {}; // 模組之間的介面：handover.run（交接模組）、meter（用量模組的 state 與設定）
     // ════════ 介面語言（v0.17.0）════════
     // 程式裡照常寫中文，用 tr('中文') 包起來；EN 是唯一的英文對照表，{n} 這類是要填的值。少了翻譯就顯示中文，tests/test_i18n.js 會擋下來。
@@ -117,6 +117,8 @@
         '只是回報，不是停，也不用回覆：接著做手上的事。這一輪如果剛好做完了，把剛才的最後一行原樣再寫一次。': 'This is only a report, not a stop, and needs no reply: carry on with what you are doing. If you had just finished this turn, repeat its last line exactly.',
         '已經到停止門檻：把手上這一小步收好、存好進度就結束這一輪，不要再開始新的。': 'The stop threshold is reached: finish the small step in hand, save your progress and end this turn. Do not start anything new.',
         '途中回報用量': 'Mid-task usage report',
+        '離停止門檻還剩 {a}，一次動作最多 {b}。': '{a} left before the stop threshold; use at most {b} in one step. ',
+        '快到停止門檻，剩不到 {a}：把手上這一小步收好、存好進度就結束這一輪，不要再開始新的。還有工作沒做完，就在最後一行寫〔建議交接〕。': 'Less than {a} left before the stop threshold: finish the small step in hand, save your progress and end this turn. Do not start anything new. If work remains, end with a [Suggest handoff] line.',
         '回報用量': 'Report usage',
         '校正失敗，用估算（{why}）。': 'Measuring failed, using an estimate ({why}).',
         '校正補送': 'Measurement follow-up',
@@ -168,15 +170,12 @@
         '所有自動動作都停著；每個分頁、重新整理後都維持暫停，要你自己打開': 'All automation is stopped, in every tab and after reloading, until you turn it back on',
         '這串最後一則超過 {n} 天，腳本不自動；送出新訊息後恢復': 'The last message is more than {n} days old, so automation is off here until you send a new one',
         '停止門檻': 'Stop threshold',
-        '用量到這條線就亮紅燈、請 Claude 歸檔交接（自動交接開著時）；自動續做加上下一批會超過也停。離自動壓縮的位置太近時會自己調低': 'At this usage the light turns red, Claude is asked to hand off (if Auto handoff is on), and auto-continue stops. It is lowered automatically when it is too close to the point where the chat gets compacted',
-        '這一串到 {a}% 會被壓縮，實際用 {b}%': 'This chat gets compacted at {a}%, so {b}% is used',
-        '曾經有對話到 {a}% 就被壓縮，實際用 {b}%': 'Chats have been compacted at {a}% before, so {b}% is used',
+        '用量到這條線就亮紅燈、請 Claude 歸檔交接（自動交接開著時）；自動續做加上下一批會超過也停': 'At this usage the light turns red, Claude is asked to hand off (if Auto handoff is on), and auto-continue stops.',
         '下載紀錄': 'Save log',
         '複製紀錄': 'Copy log',
         '紀錄': 'Log',
         '最近 {n} 天': 'Last {n} days',
         '遇到問題時把這份給 Claude：工具什麼時候檢查、看到什麼、為什麼沒動作。不含對話內文': 'Give this to Claude when something goes wrong: when the script checked, what it saw and why it did nothing. No chat text',
-        '這台實測過 {a}% 就被壓縮，實際用 {b}%': 'Compacted at {a}% in this browser, so {b}% is used',
         '停下來時': 'When stopping',
         '到門檻、連續自動 {n} 次時，請 Claude 做到哪裡再停': 'What Claude should finish at the threshold, or after {n} automatic turns in a row',
         '只記草稿': 'Notes',
@@ -419,12 +418,6 @@
         // v0.16.0：實際壓縮點約 64 萬（2026-12-16 伺服器用量 63.3 萬的下一輪就壓縮；可能是 80 萬的 80%），不是先前推論的 78 萬
         WARN_PCT: 0.45,               // 開始提醒的用量（黃）
         THR_DEF: 0.50,                // 停止門檻的預設。v0.25.0 改過 60%，但曾在 63.4% 就壓縮，剩下的不夠歸檔交接
-        HIGH_PCT: 0.50,               // 舊格式的壓縮紀錄（沒有 grow）只在不會把門檻壓到這以下時才採用
-        COMPACT_LOW: 0.634,           // 這台沒有實測紀錄時當作最低壓縮點：伺服器寫 78.4 萬，卻曾在 63.4 萬、66.0 萬就壓縮，所以伺服器的值不能單獨信
-        COMPACT_MARGIN: 0.13,         // 門檻最高只到「實測最低壓縮點 − 這麼多」
-        COMPACT_MAX_TOOLS: 15,        // 壓縮前最後一次讀到用量之後，工具呼叫超過這麼多次的紀錄不拿來定門檻（那一輪可能又長了很多）
-        COMPACT_MAX_GROW: 0.05,       // 壓縮前最後一次讀到用量之後，對話又長了視窗的這麼多以上 → 那個用量遠低於真正的壓縮點，不拿來定門檻（v0.18.1）
-        THR_FLOOR: 0.35,              // 自動下調的下限：新對話串一開始就約 25%，再低會一直換串
         WARN_STEP: 0.10,              // 之後每增加多少再提醒一次
         AUTO_CTX: true,               // 自動送 /context 校正
         AUTO_FIRST_MIN_MSGS: 2,       // 沒有校正點時，至少幾則訊息才送
@@ -442,6 +435,9 @@
         SU_DROP: 0.7,                 // v0.19.2：沒有壓縮分界、伺服器用量卻少於上次的這個比例 → 讀數異常，要重讀
         LIVE_MS: 20000,               // v0.25.2：Claude 工作時每隔多久讀一次每一步的實際用量 (ms)
         LIVE_STEP: 0.10,              // 比上次告訴 Claude 的多這麼多就在途中回報一次
+        ONE_DIV: 3,                   // v0.25.4（使用者定案 2026-12-30）：一次動作最多用剩餘的幾分之一——預估差兩倍時也還在停止門檻內
+        ONE_MAX: 100000,              // 一次動作的上限 (token)
+        ONE_MIN: 20000,               // 一次動作的下限，也是「該收尾」的界線 (token)：再拆，每次重讀對話花的額度比省下的多
         EV_FIRST: 500, EV_MORE: 100,  // 事件一頁幾筆：第一次讀整串／之後只抓新的（一筆可能帶整段工具輸出，頁小一點省流量）
         EV_PAGES: 80,                 // 一次最多翻幾頁，免得伺服器一直給下一頁時停不下來
         EV_WAIT_MS: 4000,             // 重算時最多等事件多久 (ms)；第一次讀長對話會超過，先用 context_usage，讀完再重算
@@ -642,7 +638,7 @@
     function logCheck(cid, trunk, more) {
         const L = state.last || {}, k = x => load(x + ':' + cid, null), last = trunk[trunk.length - 1], t = last && last.sender === 'assistant' ? textOf(last) : '', rm = readyIn(t);
         const pr = rm ? parseReady(t, rm) : null;
-        LOG.put('check', { tail: (state.rawTail || []).slice(-3).map(shapeOf), n: trunk.length, server: state.suRaw, steps: state.evRaw, prev: more.prev, verdict: more.verdict, used: L.C, pct: L.pct && +L.pct.toFixed(4), src: L.source, limit: state.limit && state.limit.at, cap: { at: +opts().cap.at.toFixed(4), from: opts().cap.from }, thr: opts().thr, told: load('told:' + cid, null),
+        LOG.put('check', { tail: (state.rawTail || []).slice(-3).map(shapeOf), n: trunk.length, server: state.suRaw, steps: state.evRaw, prev: more.prev, verdict: more.verdict, used: L.C, pct: L.pct && +L.pct.toFixed(4), src: L.source, limit: state.limit && state.limit.at, thr: opts().thr, told: load('told:' + cid, null),
             ready: pr ? pr.err || 'ok' : undefined, live: state.live, gate: gate(), owner: state.own ? { br: state.own.br, paused: state.own.paused, wait: ownerWait(cid) > 0 } : null, otherTab: otherHolds(cid),
             keys: { await: k('await'), awaitAt: k('awaitAt'), ready: String(k('ready') || '').slice(0, 8), cont: String(k('cont') || '').slice(0, 8), over: k('over'), low: k('low'), pend: !!k('pend') }, dom: domNow() });
     }
@@ -1094,6 +1090,11 @@
     // Claude 看不到自己的用量，一輪做很久時中間沒有任何數字，會一路做到被壓縮。工作途中送的訊息在下一次工具呼叫的空檔就會送達，
     // 所以由工具量：比上次告訴 Claude 的多 LIVE_STEP、或剛越過停止門檻，就送一則。told:<cid>＝上次告訴它的（任何帶標記的訊息都算，見 noteSend）。
     let liveBusy = false;
+    // v0.25.4：離停止門檻還剩多少、一次動作最多多少。用使用者選的門檻（opts().thr），不寫死 50%；剩不到 ONE_MIN 回空字串，由呼叫端請它收尾
+    function roomText(L, thr) {
+        const left = Math.floor(thr * L.win - L.C), w = n => man(Math.floor(n / 1000) * 1000);
+        return left < CFG.ONE_MIN ? '' : tr('離停止門檻還剩 {a}，一次動作最多 {b}。', { a: w(left), b: w(Math.min(CFG.ONE_MAX, Math.max(CFG.ONE_MIN, left / CFG.ONE_DIV))) });
+    }
     async function liveTick() {
         const cid = curCid(), L = state.last;
         if (liveBusy || !cid || !L || L.cid !== cid || state.live !== 'running') return;
@@ -1121,7 +1122,8 @@
             await listTick(); if (state.live !== 'running') return;            // 剛好做完了：由 refresh 那邊接手，不多送一則
             await fillSend(autoPre() + tr('目前用量（{why}）。', { why: tr('途中回報，停止門檻 {t}%', { t: Math.round(thr * 100) }) }) + (L.pct >= thr
                 ? tr('已經到停止門檻：把手上這一小步收好、存好進度就結束這一輪，不要再開始新的。')
-                : tr('只是回報，不是停，也不用回覆：接著做手上的事。這一輪如果剛好做完了，把剛才的最後一行原樣再寫一次。')) + '\n' + tagText(), tr('途中回報用量'));
+                : roomText(L, thr) ? roomText(L, thr) + tr('只是回報，不是停，也不用回覆：接著做手上的事。這一輪如果剛好做完了，把剛才的最後一行原樣再寫一次。')
+                : tr('快到停止門檻，剩不到 {a}：把手上這一小步收好、存好進度就結束這一輪，不要再開始新的。還有工作沒做完，就在最後一行寫〔建議交接〕。', { a: man(CFG.ONE_MIN) })) + '\n' + tagText(), tr('途中回報用量'));
         } catch (e) { state.err = 'live: ' + e; LOG.put('error', { at: 'live', e: String(e).slice(0, 200) }); } finally { liveBusy = false; }
     }
     setInterval(liveTick, CFG.LIVE_MS);
@@ -1376,23 +1378,10 @@
         return m ? { name: m[1], est: parseFloat(m[2]) * (z ? 1e4 : 1e3), left: +m[3] } : null;
     };
     const OPT_DEF = { thr: CFG.THR_DEF, onStop: 'handoff', autoHandoff: false, autoAllow: false, autoResend: true, showTime: true, lang: 'auto' };
-    const THR_OPTS = [0.45, 0.50, 0.55, 0.60];   // v0.25.0：開場常常就到 40%，拿掉 40%、加 60%（使用者定 2026-12-30）；太靠近壓縮點時由 thrCap 往下調
-    // 實測過的壓縮點推出來的門檻上限（沒有可用紀錄＝null）。只認伺服器實際用量、緊接著壓縮的紀錄；
-    // 閒置 30 分鐘以上（gap）可能是離開太久才壓縮、使用者自己打 /compact（manual）跟門檻無關，都不算
-    // v0.18.1：before 是「上次讀到的」用量，之後那一輪又長很多時會遠低於真正的壓縮點，所以長太多的不算。
-    // 舊紀錄沒有 grow、分不出真假：只在不會把門檻壓到預設以下時才採用
-    const growOk = e => Number.isFinite(e.grow) ? e.grow / e.win <= CFG.COMPACT_MAX_GROW : e.before / e.win >= CFG.HIGH_PCT + CFG.COMPACT_MARGIN;
-    // v0.25.2：伺服器寫的壓縮點與實測最低值取低的（伺服器寫 78.4 萬，曾在 63.4 萬就壓縮）；這台沒有實測紀錄時用 COMPACT_LOW。from＝用到哪一個
-    function thrCap() {
-        const at = load('compactLog', []).filter(e => e && e.src === '伺服器' && !e.wait && !e.gap && !e.manual && e.tools <= CFG.COMPACT_MAX_TOOLS && e.before > 0 && e.win > 0 && growOk(e)).map(e => e.before / e.win);
-        const seen = at.length ? Math.min(...at) : CFG.COMPACT_LOW, srv = state.limit && state.limit.cid === curCid() ? state.limit.at : 0;
-        const min = srv ? Math.min(srv, seen) : seen;
-        return { at: min, from: srv && srv <= seen ? 'server' : at.length ? 'seen' : 'known', srv, thr: Math.max(CFG.THR_FLOOR, Math.floor((min - CFG.COMPACT_MARGIN) * 100 + 1e-9) / 100) };
-    }
-    // 舊版存的 60～85% 已經在壓縮點附近或之後：改用新的預設。thrSet＝使用者選的，thr＝實際用的
+    const THR_OPTS = [0.50, 0.55, 0.60, 0.65];   // v0.25.4：50～65%（使用者定 2026-12-30）；舊的 40%、45% 改用預設。選多少就用多少，不自動調低（使用者定；以前的壓縮點可能受舊版工具的缺陷影響，要能自己試）
+    // 存的值不在選項裡（舊版的 40%、45%、70～85%）就用預設
     const opts = () => {
-        const o = Object.assign({}, OPT_DEF, load('opt', {})); if (o.thr === 0.40) o.thr = 0.45; if (!THR_OPTS.includes(o.thr)) o.thr = OPT_DEF.thr;
-        const cap = thrCap(); o.thrSet = o.thr; o.cap = cap; if (cap && cap.thr < o.thr) o.thr = cap.thr;
+        const o = Object.assign({}, OPT_DEF, load('opt', {})); if (!THR_OPTS.includes(o.thr)) o.thr = OPT_DEF.thr;
         return o;
     };
     function setLang(v) { setOpt('lang', v); updateMenu(); }
@@ -1660,6 +1649,7 @@
         s.append(row); return s;
     }
     PAGE.__ccmOpts = opts; // 測試用
+    PAGE.__ccmRender = render; // 測試用
     const effOnStop = o => (o.thr >= 0.85 ? 'draft' : o.onStop); // 85% 時剩下的空間來不及歸檔
     const textOf = m => (m.content || []).filter(b => b.type === 'text').map(b => b.text || '').join('\n');
     const lastLine = t => { const a = t.trim().split('\n'); return a[a.length - 1].trim(); };
@@ -2126,8 +2116,17 @@
         document.addEventListener('pointerdown', onOutside, true);
         renderPanel();
     }
+    // v0.25.4：面板每次更新都整塊重建。滑鼠按下到放開之間剛好重建，按下的那顆已經不在，瀏覽器就不算按到，開關沒反應。
+    // 按著的時候先記著，放開後再補畫。PRESS_END_MS：click 在放開之後才來，要等它處理完；PRESS_MAX_MS：放開的事件沒收到時（例如拖到視窗外）不能一直不更新
+    const PRESS_END_MS = 50, PRESS_MAX_MS = 5000;
+    const press = { on: false, dirty: false, t: 0 };
+    function pressEnd() { clearTimeout(press.t); press.on = false; if (press.dirty) { press.dirty = false; renderPanel(); } }
+    addEventListener('pointerdown', e => { if (panel && panel.contains(e.target)) { press.on = true; clearTimeout(press.t); press.t = setTimeout(pressEnd, PRESS_MAX_MS); } }, true);
+    ['pointerup', 'pointercancel', 'blur'].forEach(k => addEventListener(k, e => { if (press.on && (k !== 'blur' || e.target === window)) { clearTimeout(press.t); press.t = setTimeout(pressEnd, PRESS_END_MS); } }, true));
+    addEventListener('click', () => { press.on = false; }, true); // 已經按到了：按鈕自己的動作要馬上重畫（例如〔編輯〕打開輸入框），等 PRESS_END_MS 的話，這時打的字會不見
     function renderPanel() {
         if (!panel) return;
+        if (press.on) { press.dirty = true; return; }
         if (openForm && openForm.composing && openForm.ta.isConnected) return; // 輸入法選字中：重畫會把選到一半的字打斷
         if (!el || !el.isConnected || el.style.display === 'none') { closePanel(); return; }
         // 要在最前面記：下面組同步那一段時，輸入框就會從面板搬走、失去焦點
@@ -2251,9 +2250,8 @@
         // 自動續做
         // v0.15.4：不再是獨立一段（沒有標題、分隔線），接在「自動觸發」底下；class 留著給測試找
         const s1 = uiDiv('ccm-sec-cont');
-        s1.append(uiDiv('ccm-ui-label', tr('停止門檻')), uiSmall(tr('用量到這條線就亮紅燈、請 Claude 歸檔交接（自動交接開著時）；自動續做加上下一批會超過也停。離自動壓縮的位置太近時會自己調低')));
-        const t = uiDiv('ccm-ui-gap ccm-ui-ctl'); t.append(seg(THR_OPTS.map(v => [v, Math.round(v * 100) + '%']), o.thrSet, v => setOpt('thr', v))); s1.append(t);
-        if (o.thr < o.thrSet) s1.append(uiSmall(o.cap.from === 'server' ? tr('這一串到 {a}% 會被壓縮，實際用 {b}%', { a: P(o.cap.at), b: P(o.thr) }) : o.cap.from === 'seen' ? tr('這台實測過 {a}% 就被壓縮，實際用 {b}%', { a: P(o.cap.at), b: P(o.thr) }) : tr('曾經有對話到 {a}% 就被壓縮，實際用 {b}%', { a: P(o.cap.at), b: P(o.thr) }), true));
+        s1.append(uiDiv('ccm-ui-label', tr('停止門檻')), uiSmall(tr('用量到這條線就亮紅燈、請 Claude 歸檔交接（自動交接開著時）；自動續做加上下一批會超過也停')));
+        const t = uiDiv('ccm-ui-gap ccm-ui-ctl'); t.append(seg(THR_OPTS.map(v => [v, Math.round(v * 100) + '%']), o.thr, v => setOpt('thr', v))); s1.append(t);
         s1.append(uiDiv('ccm-ui-label', tr('停下來時')), uiSmall(tr('到門檻、連續自動 {n} 次時，請 Claude 做到哪裡再停', { n: CFG.CONT_MAX })));
         const u = uiDiv('ccm-ui-gap ccm-ui-ctl'); u.append(seg([['draft', tr('只記草稿')], ['archive', tr('先歸檔')], ['handoff', tr('歸檔交接')]], effOnStop(o), v => setOpt('onStop', v), null, 4)); s1.append(u); // 4 欄對齊上面的門檻
         out.push(s1);
@@ -2332,7 +2330,7 @@
     // 放文字節點會改到字數；複製對話時也不會帶到。
     // 位置跟著網站自己的「訊息操作」那一排：平常那排是透明的、空著，時間就畫在那裡；那排出現時（滑鼠移上去、最後一則）讓到旁邊。
     // 位置要量：那排的寬度隨語言與按鈕數變，網站也沒有可靠的 class 可以掛。頁首膠囊的「不量寬度」是自己的元件，情況不同。
-    const TIME = { TICK_MS: 1000, SCROLL_MS: 150, NEAR: 1, GAP: 10, OPEN_MIN: 0.05 }; // NEAR＝畫面上下各多看幾個畫面高；GAP＝跟按鈕的距離（px）
+    const TIME = { TICK_MS: 1000, SCROLL_MS: 150, NEAR: 1, GAP: 10, OPEN_MIN: 0.05, GUESS_PAD: 40, HOVER_MS: 60 }; // NEAR＝畫面上下各多看幾個畫面高；GAP＝跟按鈕的距離（px）；GUESS_PAD＝使用者那邊按鈕寬度沒量過時多讓的（px）；HOVER_MS＝滑鼠移上去、按鈕放好後多久重量
     const z2 = n => String(n).padStart(2, '0');
     const hhmm = d => z2(d.getHours()) + ':' + z2(d.getMinutes());
     const mdOf = d => (d.getFullYear() === new Date().getFullYear() ? '' : d.getFullYear() + '/') + (d.getMonth() + 1) + '/' + d.getDate() + ' ';
@@ -2383,6 +2381,22 @@
         const tn = !now.length ? 0 : me ? R - Math.min(...now.map(q => q.left)) : Math.max(...now.map(q => q.right)) - L;
         return { tx: me ? A.right - R : L - A.left, tb: A.bottom - (btn[0].top + btn[0].bottom) / 2, tw: R - L + TIME.GAP, tn: tn + TIME.GAP, open };
     }
+    // v0.25.4：網站只在最後一則先放好按鈕，其他訊息要等滑鼠移上去才放（2026-12-30 使用者回報、實機確認），等按鈕才量就會變成「移上去才出現時間」。
+    // 沒有按鈕的，用同一邊量過的位置；使用者那邊還沒量過時，先用 Claude 那邊的高度、靠齊訊息泡泡的右邊。量到真的按鈕就換成真的
+    const geo = { l: null, r: load('timeGeo', null) };
+    function learnTime(side, m, w) {
+        const g = geo[side];
+        if (g && g.w === w && ['tx', 'tb', 'tw'].every(k => Math.abs(g[k] - m[k]) < 1)) return;
+        geo[side] = { tx: m.tx, tb: m.tb, tw: m.tw, w };
+        if (side === 'r') save('timeGeo', geo.r); // 使用者那邊要移上去才量得到，存起來下次開網頁就準
+    }
+    function guessTime(a, me) {
+        const w = a.getBoundingClientRect().width, g = geo[me ? 'r' : 'l'];
+        if (g && (g.w === w || !me)) return { ...g, tn: g.tw, open: false };
+        const base = g || geo.l; if (!base) return null; // 一則都沒量過：先不畫，不猜
+        const R = a.getBoundingClientRect().right, xs = [...a.querySelectorAll('*')].slice(0, 60).filter(x => !x.closest('button')).map(x => x.getBoundingClientRect()).filter(q => q.width > 20 && q.height > 8 && q.width < w - 1);
+        return { tb: base.tb, tw: base.tw + (g ? 0 : TIME.GUESS_PAD), tx: xs.length ? R - Math.max(...xs.map(q => q.right)) : 0, tn: base.tw, open: false };
+    }
     function paintTimes() {
         if (document.hidden) return; // 只是畫面，看不到時不用畫；自動判斷不靠這裡
         const on = opts().showTime && CHAT_RE.test(location.pathname);
@@ -2393,10 +2407,14 @@
             const n = artNo(a); if (!n) continue;
             const x = timeRow(n[0], n[1]), txt = timeText(x);
             if (!txt) { if (a.hasAttribute('data-ccm-time')) clearTime(a); continue; }
-            const r = a.getBoundingClientRect(); if (r.bottom < -H * TIME.NEAR || r.top > H * (1 + TIME.NEAR)) continue; // 遠的先不量，捲到附近再畫
+            const r = a.getBoundingClientRect(), side = x.me ? 'r' : 'l';
+            if (!geo[side] || geo[side].w !== r.width) { const k = measureTime(a, x.me); if (k) learnTime(side, k, r.width); } // 最後一則常在畫面外，位置照樣要從它學
+            if (r.bottom < -H * TIME.NEAR || r.top > H * (1 + TIME.NEAR)) continue; // 遠的先不量，捲到附近再畫
             const m = measureTime(a, x.me);
+            if (m) learnTime(side, m, r.width);
             job.push([a, x, txt, m, m && getComputedStyle(a).position === 'static', a.matches(':hover,:focus-within')]);
         }
+        for (const j of job) if (!j[3]) { j[3] = guessTime(j[0], j[1].me); j[4] = j[3] && getComputedStyle(j[0]).position === 'static'; }
         for (const [a, x, txt, m, stat, hov] of job) { // 先全部量完再一起寫，讀寫交錯會一直重算版面
             if (m) {
                 if (stat) setA(a, 'data-ccm-rel', '');
@@ -2408,6 +2426,8 @@
     }
     const paintSafe = () => { try { paintTimes(); } catch (e) { state.timeErr = String(e).slice(0, 200); } };
     setInterval(paintSafe, TIME.TICK_MS);
+    // 滑鼠移上去、網站才把按鈕放進來：馬上量一次，不等下一秒，免得時間疊在按鈕上
+    addEventListener('pointerover', e => { const a = e.target && e.target.closest && e.target.closest('[data-ccm-time]'); if (a && !a.querySelector('[role="toolbar"]')) setTimeout(paintSafe, TIME.HOVER_MS); }, { capture: true, passive: true });
     { let t = 0; addEventListener('scroll', () => { if (!t) t = setTimeout(() => { t = 0; paintSafe(); }, TIME.SCROLL_MS); }, { capture: true, passive: true }); }
 
     // 面板開著時，輸入框打字／清空要即時反映到〔校正〕的停用狀態
