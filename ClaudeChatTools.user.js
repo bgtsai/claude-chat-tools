@@ -3,7 +3,7 @@
 // @name:en      Claude Chat Tools
 // @name:zh-TW   Claude 對話工具
 // @namespace    https://github.com/bgtsai/claude-chat-tools
-// @version      0.25.0
+// @version      0.25.1
 // @description  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）
 // @description:en  Tools for claude.ai: context usage in the header, a grid view of /context, automatic handoff to a new chat, and a countdown until your usage limit resets
 // @description:zh-TW  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）
@@ -46,7 +46,7 @@
         return true;
     })()) return;
 
-    const TOOLS_VERSION = '0.25.0';
+    const TOOLS_VERSION = '0.25.1';
     const TOOLS = {}; // 模組之間的介面：handover.run（交接模組）、meter（用量模組的 state 與設定）
     // ════════ 介面語言（v0.17.0）════════
     // 程式裡照常寫中文，用 tr('中文') 包起來；EN 是唯一的英文對照表，{n} 這類是要填的值。少了翻譯就顯示中文，tests/test_i18n.js 會擋下來。
@@ -168,7 +168,7 @@
         '下載紀錄': 'Save log',
         '複製紀錄': 'Copy log',
         '紀錄': 'Log',
-        '最近 {n} 小時': 'Last {n} hours',
+        '最近 {n} 天': 'Last {n} days',
         '遇到問題時把這份給 Claude：工具什麼時候檢查、看到什麼、為什麼沒動作。不含對話內文': 'Give this to Claude when something goes wrong: when the script checked, what it saw and why it did nothing. No chat text',
         '這台實測過 {a}% 就被壓縮，實際用 {b}%': 'Compacted at {a}% in this browser, so {b}% is used',
         '停下來時': 'When stopping',
@@ -551,7 +551,7 @@
     // 出問題時只看這份就要能找出原因，所以記「當時看到什麼」（最後幾則的樣子、伺服器原始數字、每一關的值），不是只記結論。
     // 存在 IndexedDB：放得下、兩個分頁同時寫不會互相蓋掉。每個瀏覽器各存各的，不同步。
     // 不記對話內文（只有像固定格式的那一行例外）、不記同步的權杖。
-    const LOG_CFG = { DB: 'ccm-log', KEEP_MS: 7 * 864e5, MAX: 6000, FLUSH_MS: 2000, BEAT_MS: 60000, HOURS: 3, LINE: 200 };
+    const LOG_CFG = { DB: 'ccm-log', KEEP_MS: 7 * 864e5, MAX: 6000, FLUSH_MS: 2000, BEAT_MS: 60000, DAYS: 3 /* 使用者常常離開電腦很久才回來，3 小時不夠（使用者定 2026-12-30） */, LINE: 200 };
     const FORMATISH = /^\s*[〔\[［【]\s*(交接|續做|建議|量用量|新串|自動|Handoff|Continue|Suggest|Measure|New chat|Auto|ctx)/i;
     const trace = w => { if (state.trace && state.trace.length < 20) state.trace.push(w); };
     const LOG = (() => {
@@ -2148,12 +2148,12 @@
         out.push(s5);
         if (hasGM) out.push(syncSection());
         const logSec = uiDiv('ccm-ui-sec ccm-sec-log');
-        logSec.append(uiHead(tr('紀錄'), tr('最近 {n} 小時', { n: LOG_CFG.HOURS })), uiSmall(tr('遇到問題時把這份給 Claude：工具什麼時候檢查、看到什麼、為什麼沒動作。不含對話內文')));
+        logSec.append(uiHead(tr('紀錄'), tr('最近 {n} 天', { n: LOG_CFG.DAYS })), uiSmall(tr('遇到問題時把這份給 Claude：工具什麼時候檢查、看到什麼、為什麼沒動作。不含對話內文')));
         const logRow = uiDiv('ccm-ui-row');
         logRow.append(uiBtn(tr('下載紀錄'), 'ccm-log-save', async () => {
-            const u = URL.createObjectURL(new Blob([await LOG.text(LOG_CFG.HOURS)], { type: 'text/plain' })), a = document.createElement('a'), d = new Date(), z = n => String(n).padStart(2, '0');
+            const u = URL.createObjectURL(new Blob([await LOG.text(LOG_CFG.DAYS * 24)], { type: 'text/plain' })), a = document.createElement('a'), d = new Date(), z = n => String(n).padStart(2, '0');
             a.href = u; a.download = 'claude-chat-tools-log_' + BROWSER + '_' + d.getFullYear() + z(d.getMonth() + 1) + z(d.getDate()) + '-' + z(d.getHours()) + z(d.getMinutes()) + '.txt'; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 10000);
-        }), uiBtn(tr('複製紀錄'), 'ccm-log-copy', async e => { const b = e && e.currentTarget, x = await LOG.text(LOG_CFG.HOURS); let ok = true; try { await navigator.clipboard.writeText(x); } catch (y) { ok = false; } if (b) b.textContent = ok ? tr('已複製') : tr('複製失敗'); }));
+        }), uiBtn(tr('複製紀錄'), 'ccm-log-copy', async e => { const b = e && e.currentTarget, x = await LOG.text(LOG_CFG.DAYS * 24); let ok = true; try { await navigator.clipboard.writeText(x); } catch (y) { ok = false; } if (b) b.textContent = ok ? tr('已複製') : tr('複製失敗'); }));
         logSec.append(logRow); out.push(logSec);
         return out;
     }
