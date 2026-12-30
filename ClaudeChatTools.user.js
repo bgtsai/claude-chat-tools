@@ -3,7 +3,7 @@
 // @name:en      Claude Chat Tools
 // @name:zh-TW   Claude 對話工具
 // @namespace    https://github.com/bgtsai/claude-chat-tools
-// @version      0.25.2
+// @version      0.25.3
 // @description  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）
 // @description:en  Tools for claude.ai: context usage in the header, a grid view of /context, automatic handoff to a new chat, and a countdown until your usage limit resets
 // @description:zh-TW  claude.ai 對話工具：上下文用量（頁首標籤、詳細面板、底部燈帶、送出時附用量標記）、/context 方格圖、交接對話串、額度冷卻翻頁鐘（額度重置後補送沒送出的自動訊息）
@@ -46,7 +46,7 @@
         return true;
     })()) return;
 
-    const TOOLS_VERSION = '0.25.2';
+    const TOOLS_VERSION = '0.25.3';
     const TOOLS = {}; // 模組之間的介面：handover.run（交接模組）、meter（用量模組的 state 與設定）
     // ════════ 介面語言（v0.17.0）════════
     // 程式裡照常寫中文，用 tr('中文') 包起來；EN 是唯一的英文對照表，{n} 這類是要填的值。少了翻譯就顯示中文，tests/test_i18n.js 會擋下來。
@@ -204,6 +204,10 @@
         '訊息送出後才被擋住、沒有回覆：重置後請自己按重試': 'A message was sent but got no reply because of the limit. Press retry yourself after the reset',
         '額度重置倒數': 'Countdown to the reset',
         '開啟倒數': 'Open',
+        '顯示時間': 'Message times',
+        '已顯示': 'On',
+        '～': '–',
+        '每則訊息下面顯示幾點送出；Claude 的回覆顯示開始到做完的時間': 'Shows when each message was sent. Replies from Claude show when they started and finished',
         '介面與腳本送出的文字用哪一種；Claude 寫的格式兩種都認得': 'For this panel and the messages the script sends. Formats written by Claude are recognized in both languages',
         '自動': 'Auto',
         '用量標記：找不到送出鈕（標記已加在輸入框，請手動送出）': 'Usage tag: send button not found (the tag is in the input box, please send it yourself)',
@@ -761,12 +765,17 @@
     // v0.25.0：Claude 寫完後，claude.ai 有時會在尾端多放一則空白的 Claude 訊息（2026-12-30：〔交接就緒〕寫完 0.03 秒後就出現一則）。
     // 判斷都看最後一則，看到空白就以為什麼都沒寫、交接永遠不動，所以整條線都不算空白的
     const hollow = m => m.sender === 'assistant' && !(m.text || '').trim() && !(m.content || []).some(b => b && (b.type !== 'text' || (b.text || '').trim()));
+    // v0.25.3：每則訊息的時間。Claude 那則的 created_at 是「做完」的時刻（2026-12-29 實測：22:27 送出、做到 23:13 的回覆，created_at 是 23:13），
+    // 開始的時刻對話樹沒有寫，用它前一則的時間
+    const timesOf = ms => ms.map((m, i) => ({ me: m.sender === 'human', at: Date.parse(m.created_at || ''), from: i ? Date.parse(ms[i - 1].created_at || '') : NaN }));
     function trunkOf(tree) {
         const byId = new Map((tree.chat_messages || []).map(m => [m.uuid, m]));
         const out = []; let cur = tree.current_leaf_message_uuid; const seen = new Set();
         while (cur && byId.has(cur) && !seen.has(cur)) { seen.add(cur); const m = byId.get(cur); out.push(m); cur = m.parent_message_uuid; }
         state.rawTail = out.slice(0, 4).reverse(); // 紀錄用：包含空白的
-        return out.reverse().filter(m => !hollow(m));
+        const raw = out.reverse(), vis = raw.filter(m => !hollow(m));
+        state.msgTimes = { cid: tree.uuid || curCid(), raw: timesOf(raw), vis: timesOf(vis) };
+        return vis;
     }
     // /context 輸出：Tokens: 404.4k / 1m (40%)、| Messages | 269.5k |
     function parseNum(s) { const m = String(s).trim().match(/^([\d.]+)\s*([km]?)$/i); if (!m) return null; return parseFloat(m[1]) * ({ k: 1e3, m: 1e6 }[m[2].toLowerCase()] || 1); }
@@ -1366,7 +1375,7 @@
         const z = l.match(CONT_RE), m = z || l.match(CONT_RE_EN);
         return m ? { name: m[1], est: parseFloat(m[2]) * (z ? 1e4 : 1e3), left: +m[3] } : null;
     };
-    const OPT_DEF = { thr: CFG.THR_DEF, onStop: 'handoff', autoHandoff: false, autoAllow: false, autoResend: true, lang: 'auto' };
+    const OPT_DEF = { thr: CFG.THR_DEF, onStop: 'handoff', autoHandoff: false, autoAllow: false, autoResend: true, showTime: true, lang: 'auto' };
     const THR_OPTS = [0.45, 0.50, 0.55, 0.60];   // v0.25.0：開場常常就到 40%，拿掉 40%、加 60%（使用者定 2026-12-30）；太靠近壓縮點時由 thrCap 往下調
     // 實測過的壓縮點推出來的門檻上限（沒有可用紀錄＝null）。只認伺服器實際用量、緊接著壓縮的紀錄；
     // 閒置 30 分鐘以上（gap）可能是離開太久才壓縮、使用者自己打 /compact（manual）跟門檻無關，都不算
@@ -1405,7 +1414,7 @@
         TRIES: 5, CONFLICT_MS: 400 };
     const SYNC_TRANSIENT = ['network', 'timeout', 'server', 'rate', 'conflict']; // 等一下可能自己會好的錯誤
     const isBool = v => typeof v === 'boolean';
-    const SYNC_OK = { thr: v => THR_OPTS.includes(v), onStop: v => ['draft', 'archive', 'handoff'].includes(v), autoHandoff: isBool, lang: v => ['auto', 'zh', 'en'].includes(v), paused: isBool };
+    const SYNC_OK = { thr: v => THR_OPTS.includes(v), onStop: v => ['draft', 'archive', 'handoff'].includes(v), autoHandoff: isBool, showTime: isBool, lang: v => ['auto', 'zh', 'en'].includes(v), paused: isBool };
     // 每個 Project 的開場白（v0.23.0）：同步時一個 Project 一項，兩個瀏覽器各改不同的 Project 才不會互相蓋掉
     const OPEN_KEY = /^open:[\w-]{1,64}$/, OPEN_MAX = 20000;
     const syncOk = k => SYNC_OK[k] || (OPEN_KEY.test(k) ? v => typeof v === 'string' && v.length <= OPEN_MAX : null);
@@ -2091,6 +2100,15 @@
 /* Project 頁輸入框下面的〔填入開場白〕：比頁首膠囊寬，位置由腳本對齊網站的模型按鈕那一排 */
 .ccm-ui.cho-fill{--ccm-pill-w:112px;position:fixed;z-index:5;margin:0}
 .ccm-ui.cho-fill.ccm-en{--ccm-pill-w:136px}
+/* 每則訊息的時間（v0.25.3）：跟著網站的字色變淡，深淺色都適用；只在旁邊那排按鈕出現時讓開 */
+[data-ccm-rel]{position:relative}
+[data-ccm-time]::after{content:attr(data-ccm-time);position:absolute;bottom:calc(var(--ccm-tb) - 8px);height:16px;font-size:12px;line-height:16px;font-variant-numeric:tabular-nums;white-space:nowrap;opacity:.6;pointer-events:none}
+[data-ccm-side="l"]::after{left:var(--ccm-tx)}
+[data-ccm-side="r"]::after{right:var(--ccm-tx)}
+[data-ccm-side="l"][data-ccm-bar]::after{left:calc(var(--ccm-tx) + var(--ccm-tn))}
+[data-ccm-side="r"][data-ccm-bar]::after{right:calc(var(--ccm-tx) + var(--ccm-tn))}
+[data-ccm-side="l"]:hover::after,[data-ccm-side="l"]:focus-within::after{left:calc(var(--ccm-tx) + var(--ccm-tw))}
+[data-ccm-side="r"]:hover::after,[data-ccm-side="r"]:focus-within::after{right:calc(var(--ccm-tx) + var(--ccm-tw))}
 @media (prefers-reduced-motion:reduce){.ccm-ui,.ccm-ui *{transition:none!important}}
 `;
     function ensureUiCss() {
@@ -2285,6 +2303,11 @@
         s4.append(or);
         if (state.coolMsg) s4.append(uiSmall(state.coolMsg, true));
         out.push(s4);
+        // 每則訊息的時間（v0.25.3）
+        const sT = uiDiv('ccm-ui-sec ccm-sec-time');
+        sT.append(uiHead(tr('顯示時間'), o.showTime ? tr('已顯示') : tr('沒有開啟'), toggle(o.showTime, false, v => setOpt('showTime', v), tr('顯示時間'))));
+        sT.append(uiSmall(tr('每則訊息下面顯示幾點送出；Claude 的回覆顯示開始到做完的時間')));
+        out.push(sT);
         // ── 語言（v0.17.0）：標題固定兩種語言都寫，選錯了也找得回來 ──
         const s5 = uiDiv('ccm-ui-sec ccm-sec-lang');
         s5.append(uiDiv('', '語言 Language'), uiSmall(tr('介面與腳本送出的文字用哪一種；Claude 寫的格式兩種都認得')));
@@ -2304,6 +2327,89 @@
         logSec.append(logRow); out.push(logSec);
         return out;
     }
+    // ── 6c. 每則訊息下面的時間（v0.25.3，使用者定案 2026-12-30）──
+    // 只寫屬性、用 CSS 的 ::after 畫，不放文字：watchTick 靠整頁 textContent 的字數判斷「這一輪寫完了沒」，
+    // 放文字節點會改到字數；複製對話時也不會帶到。
+    // 位置跟著網站自己的「訊息操作」那一排：平常那排是透明的、空著，時間就畫在那裡；那排出現時（滑鼠移上去、最後一則）讓到旁邊。
+    // 位置要量：那排的寬度隨語言與按鈕數變，網站也沒有可靠的 class 可以掛。頁首膠囊的「不量寬度」是自己的元件，情況不同。
+    const TIME = { TICK_MS: 1000, SCROLL_MS: 150, NEAR: 1, GAP: 10, OPEN_MIN: 0.05 }; // NEAR＝畫面上下各多看幾個畫面高；GAP＝跟按鈕的距離（px）
+    const z2 = n => String(n).padStart(2, '0');
+    const hhmm = d => z2(d.getHours()) + ':' + z2(d.getMinutes());
+    const mdOf = d => (d.getFullYear() === new Date().getFullYear() ? '' : d.getFullYear() + '/') + (d.getMonth() + 1) + '/' + d.getDate() + ' ';
+    function timeText(x) {
+        if (!x || !isFinite(x.at)) return '';
+        const b = new Date(x.at);
+        if (x.me || !isFinite(x.from) || x.from > x.at) return mdOf(b) + hhmm(b);
+        const a = new Date(x.from), same = a.toDateString() === b.toDateString();
+        if (same && hhmm(a) === hhmm(b)) return hhmm(b);
+        return hhmm(a) + tr('～') + (same ? '' : mdOf(b)) + hhmm(b);
+    }
+    // 網頁上每一則是 role="article"，名稱是「第 3 則訊息，共 10 則」。長對話不一定全部都在網頁上，所以照編號對，不照順序數
+    function artNo(a) {
+        const n = (a.getAttribute('aria-label') || '').match(/\d+/g);
+        return n && n.length === 2 && +n[0] >= 1 && +n[0] <= +n[1] ? [n[0] - 1, +n[1]] : null;
+    }
+    const seenAt = { cid: '', base: 0, at: {} }; // 剛送出、對話樹還沒讀到的那則：先用它出現的時間
+    function timeRow(no, total) {
+        const cid = curCid(), T = state.msgTimes;
+        if (!T || T.cid !== cid) return null;
+        // 空白訊息算不算一則要看網頁：總數跟哪一份一樣就用哪一份。兩份都比網頁長＝剛切換到別的分支，等重讀
+        const L = T.vis.length === total ? T.vis : T.raw.length <= total ? T.raw : T.vis.length < total ? T.vis : null;
+        if (!L) return null;
+        if (seenAt.cid !== cid) Object.assign(seenAt, { cid, base: total, at: {} });
+        if (total > seenAt.base) { for (let i = seenAt.base; i < total; i++) seenAt.at[i] = Date.now(); }
+        seenAt.base = total;
+        if (no < L.length) return L[no];
+        const last = L[L.length - 1];
+        return no === L.length && last && !last.me && seenAt.at[no] ? { me: true, at: seenAt.at[no] } : null;
+    }
+    const clearTime = a => { ['data-ccm-time', 'data-ccm-side', 'data-ccm-bar', 'data-ccm-rel'].forEach(k => a.removeAttribute(k)); ['--ccm-tx', '--ccm-tb', '--ccm-tw', '--ccm-tn'].forEach(k => a.style.removeProperty(k)); };
+    const setA = (a, k, v) => { if (v == null) { if (a.hasAttribute(k)) a.removeAttribute(k); } else if (a.getAttribute(k) !== v) a.setAttribute(k, v); };
+    const setV = (a, k, n) => { const v = Math.round(n) + 'px'; if (a.style.getPropertyValue(k) !== v) a.style.setProperty(k, v); };
+    // 那一排現在看不看得到：網站用透明度或 visibility 藏，藏在哪一層不一定，所以一路乘上去
+    function shownBar(el, stop) {
+        let o = 1;
+        if (getComputedStyle(el).visibility === 'hidden') return false;
+        for (let x = el; x && x !== stop; x = x.parentElement) o *= +getComputedStyle(x).opacity;
+        return o > TIME.OPEN_MIN;
+    }
+    function measureTime(a, me) {
+        const bar = a.querySelector('[role="toolbar"]'); if (!bar) return null;
+        const A = a.getBoundingClientRect(), box = q => [...bar.querySelectorAll(q)].map(x => x.getBoundingClientRect()).filter(q => q.width > 1 && q.height > 1);
+        const btn = box('button'), all = box('*'); if (!btn.length || !A.width) return null;
+        const L = Math.min(...all.map(q => q.left)), R = Math.max(...all.map(q => q.right)), open = shownBar(bar, a);
+        // 最後一則的按鈕一直都在，但網站自己的「14 小時前」要滑鼠移上去才出現：只讓開現在看得到的
+        const now = open ? [...bar.querySelectorAll('*')].filter(x => shownBar(x, a)).map(x => x.getBoundingClientRect()).filter(q => q.width > 1 && q.height > 1) : [];
+        const tn = !now.length ? 0 : me ? R - Math.min(...now.map(q => q.left)) : Math.max(...now.map(q => q.right)) - L;
+        return { tx: me ? A.right - R : L - A.left, tb: A.bottom - (btn[0].top + btn[0].bottom) / 2, tw: R - L + TIME.GAP, tn: tn + TIME.GAP, open };
+    }
+    function paintTimes() {
+        if (document.hidden) return; // 只是畫面，看不到時不用畫；自動判斷不靠這裡
+        const on = opts().showTime && CHAT_RE.test(location.pathname);
+        if (!on) { document.querySelectorAll('[data-ccm-time]').forEach(clearTime); return; }
+        ensureUiCss();
+        const H = innerHeight, job = [];
+        for (const a of document.querySelectorAll('[role="article"],article')) {
+            const n = artNo(a); if (!n) continue;
+            const x = timeRow(n[0], n[1]), txt = timeText(x);
+            if (!txt) { if (a.hasAttribute('data-ccm-time')) clearTime(a); continue; }
+            const r = a.getBoundingClientRect(); if (r.bottom < -H * TIME.NEAR || r.top > H * (1 + TIME.NEAR)) continue; // 遠的先不量，捲到附近再畫
+            const m = measureTime(a, x.me);
+            job.push([a, x, txt, m, m && getComputedStyle(a).position === 'static', a.matches(':hover,:focus-within')]);
+        }
+        for (const [a, x, txt, m, stat, hov] of job) { // 先全部量完再一起寫，讀寫交錯會一直重算版面
+            if (m) {
+                if (stat) setA(a, 'data-ccm-rel', '');
+                setV(a, '--ccm-tx', m.tx); setV(a, '--ccm-tb', m.tb); setV(a, '--ccm-tw', m.tw); setV(a, '--ccm-tn', m.tn);
+                if (!hov) setA(a, 'data-ccm-bar', m.open ? '' : null);
+            } else if (!a.style.getPropertyValue('--ccm-tb')) continue; // 還沒量到位置：先不畫，不猜
+            setA(a, 'data-ccm-side', x.me ? 'r' : 'l'); setA(a, 'data-ccm-time', txt);
+        }
+    }
+    const paintSafe = () => { try { paintTimes(); } catch (e) { state.timeErr = String(e).slice(0, 200); } };
+    setInterval(paintSafe, TIME.TICK_MS);
+    { let t = 0; addEventListener('scroll', () => { if (!t) t = setTimeout(() => { t = 0; paintSafe(); }, TIME.SCROLL_MS); }, { capture: true, passive: true }); }
+
     // 面板開著時，輸入框打字／清空要即時反映到〔校正〕的停用狀態
     setInterval(() => {
         if (state.calibWait && (Date.now() - state.calibWait.t > 90000 || (state.last && state.last.calib && state.last.calib.idx > state.calibWait.idx))) { state.calibWait = null; renderPanel(); }
